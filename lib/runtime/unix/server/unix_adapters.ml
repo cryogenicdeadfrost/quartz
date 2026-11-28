@@ -6,6 +6,15 @@ open Quartz_core
 
 let () =
   Io.Clock_hook.set Unix.gettimeofday;
+  let fallback_mu = Mutex.create () in
+  let fallback_rng = Random.State.make_self_init () in
+  let fallback_ctr = ref 0L in
+  let fallback_seed =
+    Printf.sprintf "%d:%f:%Ld"
+      (Unix.getpid ())
+      (Unix.gettimeofday ())
+      (Random.State.int64 fallback_rng Int64.max_int)
+  in
   Crypto_util.set_random_bytes_provider (fun n ->
     try
       let ic = open_in_bin "/dev/urandom" in
@@ -16,13 +25,23 @@ let () =
           really_input ic buf 0 n;
           Bytes.unsafe_to_string buf)
     with _ ->
-      let b = Bytes.create n in
-      let seed = int_of_float (Unix.gettimeofday () *. 1_000_000.0) in
-      let st = Random.State.make [| seed; Unix.getpid () |] in
-      for i = 0 to n - 1 do
-        Bytes.set b i (Char.chr (Random.State.int st 256))
-      done;
-      Bytes.unsafe_to_string b)
+      Mutex.lock fallback_mu;
+      Fun.protect
+        ~finally:(fun () -> Mutex.unlock fallback_mu)
+        (fun () ->
+          let out = Buffer.create n in
+          while Buffer.length out < n do
+            fallback_ctr := Int64.succ !fallback_ctr;
+            let material =
+              Printf.sprintf "%s:%Ld:%f:%Ld"
+                fallback_seed
+                !fallback_ctr
+                (Unix.gettimeofday ())
+                (Random.State.int64 fallback_rng Int64.max_int)
+            in
+            Buffer.add_string out (Crypto_util.sha256_bytes material)
+          done;
+          String.sub (Buffer.contents out) 0 n))
 
 module Unix_clock : Io.CLOCK = struct
   let now_s () = Unix.gettimeofday ()
