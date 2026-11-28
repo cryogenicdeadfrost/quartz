@@ -6,4 +6,11 @@
 (test
  (name test_adapters_and_plugs)
  (modules test_adapters_and_plugs)
+ (enabled_if
+  (and %{lib-available:quartz.lwt}
+       %{lib-available:quartz.intl_uutf}
+       %{lib-available:quartz.re}
+       %{lib-available:quartz.std_adapters}
+       %{lib-available:lwt}
+       %{lib-available:logs}))
  (libraries quartz quartz.edge quartz.lwt quartz.intl_uutf quartz.re quartz.std_adapters lwt logs))
