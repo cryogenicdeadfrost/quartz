@@ -3,9 +3,14 @@
  (modules test_quartz test_quartz_v4 test_v43 test_v44)
  (libraries quartz quartz.edge quartz.mirage quartz.vercel))
 
-(test
+(executable
  (name test_adapters_and_plugs)
  (modules test_adapters_and_plugs)
+ (optional)
+ (libraries quartz quartz.edge quartz.lwt quartz.intl_uutf quartz.re quartz.std_adapters lwt logs))
+
+(rule
+ (alias runtest)
  (enabled_if
   (and %{lib-available:quartz.lwt}
        %{lib-available:quartz.intl_uutf}
@@ -13,4 +18,4 @@
        %{lib-available:quartz.std_adapters}
        %{lib-available:lwt}
        %{lib-available:logs}))
- (libraries quartz quartz.edge quartz.lwt quartz.intl_uutf quartz.re quartz.std_adapters lwt logs))
+ (action (run ./test_adapters_and_plugs.exe)))
