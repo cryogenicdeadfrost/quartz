@@ -17,11 +17,13 @@ Most web projects in OCaml stall for one of three reasons:
 1. You have to stitch together a dozen separate libraries for routing, HTML templating, forms, sessions, WebSockets, and CSS, or
 2. You hit a wall when you need a third-party JavaScript widget (Stripe, Chart.js, Monaco) or a standard SQLite/Postgres database and end up writing brittle boilerplate bindings.
 3. Cause I had waaaaay too much free time and I kinda like OCaml (screw you)
+4. Now with the new version (v4.4.0) you can literally make Windows Applications!!! (kinda)
 
 Quartz takes a practical approach:
 - **Pure Core (`quartz.core`):** The reactive signal graph, HTML/CSS compiler, router, form validator, WCAG/APCA contrast math, cryptographic primitives (SHA-256, HMAC, PBKDF2), and SQL query/schema builder have **zero `Unix` or C dependencies**. They compile anywhere—native Linux/macOS/Windows servers, MirageOS unikernels, or serverless edge workers.
 
 - **Native Server & Tooling (`quartz.unix`):** A multi-threaded HTTP/1.1 + WebSocket (RFC 6455) + Server-Sent Events server, crash-safe Write-Ahead Log (WAL), multi-backend database driver (`node:sqlite`, PostgreSQL, LibSQL/Turso Hrana HTTP, Redis RESP2), static site bundler, and a 6-stage accessibility/contrast auditor.
+
 - **Universal JS/NPM Plug (`Npm_plug` & `Npm_server_plug`):** Instead of hand-porting 2.5 million npm packages to OCaml, Quartz mounts browser packages directly via native ESM importmaps (`esm.sh`) and calls server-side Node/Bun packages over a persistent NDJSON stdio worker pool.
 
 ---
@@ -182,11 +184,14 @@ let () =
 
 ### Desktop Apps, Mobile PWAs, Pure-OCaml Auth & ~3.8 MB Containers (`v4.4.0`)
 
-One OCaml codebase now ships across browsers, desktop windows, phones, and tiny micro-containers with zero Electron or Node runtime overhead:
+Nowww!!! One OCaml codebase now ships across browsers, desktop windows, phones, and tiny micro-containers with zero Electron or Node runtime overhead:
 
 - **Native Desktop Launcher (`Quartz.Desktop` / `quartz desktop`):** Boots your ~3 MB OCaml binary on an ephemeral `127.0.0.1` port guarded by a per-launch cryptographic token (`HttpOnly; SameSite=Strict`), polls TCP readiness cleanly, and opens an isolated `--user-data-dir` native app window across Windows, macOS, and Linux — closing the window exits the local server cleanly.
+
 - **Desktop & Mobile Packaging (`quartz deploy desktop` / `mobile`):** Emits native Windows WebView2 (`.csproj` + `.cs`), macOS `WKWebView` Swift, and Tauri v2 sidecar hosts, plus offline mobile PWAs (`manifest.webmanifest`, `sw.js`, `mobile-safe-area.css`, `Dom.mobile_head_tags`) and Capacitor 6 Android/iOS bundles.
+
 - **Pure-OCaml Auth (`Quartz.Auth`):** Zero-Unix PBKDF2-HMAC-SHA256 password hashing/verification, RFC 7519 HS256 JWT (`sign_jwt` / `verify_jwt`), RFC 7636 OAuth2 PKCE (`S256`), `set_auth_cookie` / `clear_auth_cookie`, and `Auth.require_jwt` middleware.
+
 - **Zero-Fat Containers & TinyVMs:** Multi-stage Alpine/musl builds strip down to a `~3.1 MB` static executable in `FROM scratch` (`~3.8 MB` total image) or compile directly into a `~6 MB` MirageOS 4 Solo5 unikernel via `Mirage_adapter.Make`.
 
 ```ocaml
