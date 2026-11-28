@@ -764,6 +764,11 @@ let data_table ~columns ~rows =
     ]
 
 let code_block ~lang code_str =
+  let label_badge =
+    match String.lowercase_ascii (String.trim lang) with
+    | "" -> "TEXT"
+    | l -> String.uppercase_ascii l
+  in
   Dom.div
     ~style:[ flex_col; rounded_lg; bg Palette.slate_950; border ~width:1 ~color:Palette.slate_800 (); overflow_hidden ]
     [
@@ -771,7 +776,7 @@ let code_block ~lang code_str =
         ~style:[ flex_row; justify_between; items_center; px 12; py 6; bg Palette.slate_900; border_b ~color:Palette.slate_800 () ]
         [
           Dom.span ~style:[ text_xs; font_mono; color Palette.sky_400 ] [ Dom.text lang ];
-          Dom.span ~style:[ text_xs; color Palette.slate_400 ] [ Dom.text "OCaml Native" ];
+          Dom.span ~style:[ text_xs; font_mono; color Palette.slate_400 ] [ Dom.text label_badge ];
         ];
       Dom.pre ~style:[ p 14; m 0; font_mono; text_xs; color Palette.slate_200; overflow_x_auto ] [ Dom.code [ Dom.text code_str ] ];
     ]

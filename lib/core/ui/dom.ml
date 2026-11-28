@@ -671,6 +671,21 @@ type page_meta = {
 let default_meta ?(title = "Quartz App") () =
   { title; description = None; canonical = None; og_image = None; og_type = "website"; lang = "en"; json_ld = None }
 
+let mobile_head_tags
+    ?(manifest_href = "/manifest.webmanifest")
+    ?(theme_color = "#090b14")
+    ?(status_bar_style = "black-translucent")
+    () : string =
+  String.concat "\n"
+    [
+      {|  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />|};
+      Printf.sprintf {|  <meta name="theme-color" content="%s" />|} theme_color;
+      {|  <meta name="mobile-web-app-capable" content="yes" />|};
+      {|  <meta name="apple-mobile-web-app-capable" content="yes" />|};
+      Printf.sprintf {|  <meta name="apple-mobile-web-app-status-bar-style" content="%s" />|} status_bar_style;
+      Printf.sprintf {|  <link rel="manifest" href="%s" />|} manifest_href;
+    ]
+
 let escape_html s =
   let b = Buffer.create (String.length s) in
   String.iter

@@ -779,17 +779,18 @@ let read_whole_file path =
 
 let print_usage () =
   print_endline
-    {|Quartz v4.2 CLI -- One OCaml Core, Many Targets
+    {|Quartz v4.4 CLI -- One OCaml Core, Many Targets
 
 Usage:
   quartz dev [port] [--hmr]            Start LiveView HTTP/1.1 + WS + SSE dev server
   quartz serve [port]                  Start HTTP server (default port 8080)
+  quartz desktop [port]                Launch native OS desktop window (Windows/macOS/Linux)
   quartz check                         Run 6-stage Doctor (Routes, Links, WCAG + APCA, A11y)
   quartz build                         Emit static HTML, CSS, hashed JS runtime, sitemap & llms.txt
   quartz deploy <target> [out_dir]     Generate deployment artifacts:
-                                         pages | ci | vercel | vercel-node | vercel-native |
-                                         cloudflare | deno | bun | netlify | lambda |
-                                         fly | docker | railway | caddy | mirage
+                                         desktop | mobile | pages | ci | vercel | vercel-node |
+                                         vercel-native | cloudflare | deno | bun | netlify |
+                                         lambda | fly | docker | railway | caddy | mirage
   quartz import-html <file.html>       Convert HTML + Tailwind classes into Quartz OCaml code
   quartz gen-plug <pkg> <file.d.ts>    Generate typed OCaml plug wrapper from TypeScript .d.ts
   quartz templates                     List all available starter templates
@@ -804,6 +805,11 @@ let () =
   match args with
   | _ :: ("--help" | "-h" | "help") :: _ ->
     print_usage ()
+  | _ :: "desktop" :: port_s :: _ ->
+    let port = Option.value ~default:0 (int_of_string_opt port_s) in
+    run_desktop ~port ~title:"Quartz v4.4 Desktop" ~routes:app_routes studio_app
+  | _ :: "desktop" :: _ ->
+    run_desktop ~title:"Quartz v4.4 Desktop" ~routes:app_routes studio_app
   | _ :: "dev" :: port_s :: "--hmr" :: _ ->
     let port = Option.value ~default:8080 (int_of_string_opt port_s) in
     let _stop_hmr = Vite.start_hmr_watcher () in
@@ -865,6 +871,12 @@ let () =
      | "mirage" | "unikernel" ->
        let d = Deploy.emit_mirage ~out_dir () in
        Printf.printf "[OK] Emitted MirageOS 4 config.ml + unikernel.ml -> %s\n" d
+     | "desktop" | "windows" | "macos" ->
+       let d = Deploy.emit_desktop ~out_dir () in
+       Printf.printf "[OK] Emitted Desktop WebView2 (Windows) + WKWebView (macOS) + Tauri host -> %s\n" d
+     | "mobile" | "pwa" | "android" | "ios" ->
+       let d = Deploy.emit_mobile ~out_dir () in
+       Printf.printf "[OK] Emitted Mobile PWA + Capacitor (Android/iOS) bundle -> %s\n" d
      | other ->
        Printf.eprintf "Unknown deploy target %S\n" other;
        exit 1)

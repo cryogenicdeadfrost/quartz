@@ -11,6 +11,7 @@
   fetch
   server
   deploy
+  desktop
   scaffolder
   import_html
   import_dts

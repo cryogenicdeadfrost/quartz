@@ -395,30 +395,57 @@ let collect_mtimes ~exts dirs : (string, float) Hashtbl.t =
   List.iter walk dirs;
   tbl
 
-let start_hmr_watcher ?(dirs = [ "lib"; "bin" ]) ?(poll_sec = 0.1) () =
-  let baseline = ref (collect_mtimes ~exts:[ ".ml"; ".mli"; ".css" ] dirs) in
+type hmr_change =
+  | Unchanged
+  | Assets_only
+  | Code_changed
+
+let is_code_file path =
+  Filename.check_suffix path ".ml" || Filename.check_suffix path ".mli"
+
+let diff_mtimes ~(prev : (string, float) Hashtbl.t) ~(cur : (string, float) Hashtbl.t) : hmr_change =
+  let change = ref Unchanged in
+  let mark path =
+    if is_code_file path then change := Code_changed
+    else if !change = Unchanged then change := Assets_only
+  in
+  Hashtbl.iter
+    (fun path mt ->
+      match Hashtbl.find_opt prev path with
+      | Some old_mt when old_mt = mt -> ()
+      | _ -> mark path)
+    cur;
+  Hashtbl.iter
+    (fun path _ ->
+      if not (Hashtbl.mem cur path) then mark path)
+    prev;
+  !change
+
+let start_hmr_watcher ?(dirs = [ "lib"; "bin"; "public" ]) ?(poll_sec = 0.15) () =
+  let exts = [ ".ml"; ".mli"; ".css"; ".js"; ".svg" ] in
+  let baseline = ref (collect_mtimes ~exts dirs) in
   let stop = ref false in
   let _th =
     Thread.create
       (fun () ->
         while not !stop do
           Unix.sleepf poll_sec;
-          let cur = collect_mtimes ~exts:[ ".ml"; ".mli"; ".css" ] dirs in
-          let changed = ref false in
-          Hashtbl.iter
-            (fun path mt ->
-              match Hashtbl.find_opt !baseline path with
-              | Some old_mt when old_mt = mt -> ()
-              | _ -> changed := true)
-            cur;
-          if !changed then (
+          let cur = collect_mtimes ~exts dirs in
+          match diff_mtimes ~prev:!baseline ~cur with
+          | Unchanged -> ()
+          | Assets_only ->
+            baseline := cur;
+            let n = Websocket.Rooms.broadcast ~room:"__hmr" "hmr_reload" in
+            ignore (Pubsub.publish ~topic:"__hmr" "hmr_reload");
+            Printf.printf "  [HMR] Static asset updated -> notified %d browser client(s)\n%!" n
+          | Code_changed ->
             baseline := cur;
             let rc = Sys.command "dune build" in
             if rc = 0 then (
               let n = Websocket.Rooms.broadcast ~room:"__hmr" "hmr_reload" in
+              ignore (Pubsub.publish ~topic:"__hmr" "hmr_reload");
               Printf.printf "  [HMR] Rebuilt cleanly -> notified %d browser client(s)\n%!" n
             )
-          )
         done)
       ()
   in

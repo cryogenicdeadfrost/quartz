@@ -48,7 +48,7 @@ type scene = {
   renderer : [ `WebGPU | `WebGL2 | `ThreeJS ];
 }
 
-let perspective_camera ?(fov = 45.0) ?(near = 0.1) ?(far = 100.0) ?(pos = (0.0, 1.8, 5.0)) ?(look_at = (0.0, 0.0, 0.0)) () =
+let perspective_camera ?(fov = 45.0) ?(near = 0.1) ?(far = 100.0) ?(pos = (0.0, 0.0, 4.1)) ?(look_at = (0.0, 0.0, 0.0)) () =
   { fov; near; far; pos; look_at }
 
 let ambient_light ?(color = "#ffffff") ?(intensity = 0.35) () =

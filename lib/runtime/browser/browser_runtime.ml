@@ -658,11 +658,35 @@ let client_runtime_js =
         } else if (fw === 'webcomponent') {
           Object.assign(el, props);
         } else if (typeof target === 'function') {
-          el.innerHTML = '';
-          target(el, props, emit);
+          const prevHtml = el.innerHTML;
+          try {
+            el.innerHTML = '';
+            const res = target(el, props, emit);
+            if (res && typeof res.catch === 'function') {
+              res.catch(function(err) {
+                el.innerHTML = prevHtml;
+                console.warn('[Quartz Npm_plug] async mount failed for ' + modUrl, err);
+              });
+            }
+          } catch (err) {
+            el.innerHTML = prevHtml;
+            console.warn('[Quartz Npm_plug] mount failed for ' + modUrl, err);
+          }
         } else if (target && typeof target.mount === 'function') {
-          el.innerHTML = '';
-          target.mount(el, props, emit);
+          const prevHtml = el.innerHTML;
+          try {
+            el.innerHTML = '';
+            const res = target.mount(el, props, emit);
+            if (res && typeof res.catch === 'function') {
+              res.catch(function(err) {
+                el.innerHTML = prevHtml;
+                console.warn('[Quartz Npm_plug] async mount failed for ' + modUrl, err);
+              });
+            }
+          } catch (err) {
+            el.innerHTML = prevHtml;
+            console.warn('[Quartz Npm_plug] mount failed for ' + modUrl, err);
+          }
         }
       }).catch(function(err) {
         console.warn('[Quartz Npm_plug] failed to load ' + modUrl, err);

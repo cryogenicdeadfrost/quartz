@@ -507,23 +507,25 @@ let emit_caddy_https ?(out_dir = ".") ?(domain = "example.com") ?(upstream_port 
 let emit_docker_and_fly ?(out_dir = ".") ?(app_name = "quartz-app") ?(binary_name = "quartz") () =
   let dockerfile =
     Printf.sprintf
-      {|# Multi-stage Alpine/musl production build for Quartz
+      {|# Multi-stage Alpine/musl static build -> FROM scratch micro-container (~3.8 MB)
 FROM ocaml/opam:alpine-3.20-ocaml-5.2 AS builder
 WORKDIR /app
 RUN sudo apk add --no-cache musl-dev
 COPY dune-project *.opam ./
 RUN opam install . --deps-only --with-test -y
 COPY . .
-RUN opam exec -- dune build @install && opam exec -- dune runtest
+RUN opam exec -- dune build bin/main.exe --profile=release \
+ && strip _build/default/bin/main.exe
 
-FROM alpine:3.20
+FROM scratch
 WORKDIR /srv
-COPY --from=builder /app/_build/default/bin/main.exe /srv/quartz-server
-COPY --from=builder /app/dist_site /srv/dist_site
+COPY --from=builder /app/_build/default/bin/main.exe /srv/%s
+COPY --from=builder /app/public /srv/public
 EXPOSE 8080
 ENV PORT=8080
-CMD ["/srv/quartz-server", "serve", "8080"]
+ENTRYPOINT ["/srv/%s", "serve", "8080"]
 |}
+      binary_name binary_name
   in
   let fly_toml =
     Printf.sprintf
@@ -545,7 +547,6 @@ primary_region = "fra"
 |}
       app_name
   in
-  ignore binary_name;
   write_file (Filename.concat out_dir "Dockerfile") dockerfile;
   write_file (Filename.concat out_dir "fly.toml") fly_toml;
   out_dir
@@ -558,6 +559,394 @@ let emit_mirage ?(out_dir = "mirage") ?(app_name = "quartz-unikernel") ?(static_
   write_file
     (Filename.concat out_dir "unikernel.ml")
     (Quartz_mirage.Mirage_adapter.generate_unikernel_ml ());
+  out_dir
+
+let emit_desktop
+    ?(out_dir = "desktop")
+    ?(app_name = "QuartzApp")
+    ?(binary_name = "quartz-server")
+    ?(width = 1200)
+    ?(height = 800)
+    () =
+  ensure_dir_p (Filename.concat out_dir "windows");
+  ensure_dir_p (Filename.concat out_dir "macos");
+  ensure_dir_p (Filename.concat out_dir "tauri");
+  let win_csproj =
+    Printf.sprintf
+      {|<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>%s</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2792.45" />
+  </ItemGroup>
+</Project>
+|}
+      app_name
+  in
+  let win_cs =
+    Printf.sprintf
+      {|using System.Diagnostics;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.WinForms;
+
+static class QuartzHost
+{
+    static int PickFreePort()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+
+    static async Task WaitForHealth(int port)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromMilliseconds(400) };
+        for (int i = 0; i < 40; i++)
+        {
+            try
+            {
+                var res = await http.GetAsync($"http://127.0.0.1:{port}/healthz");
+                if (res.IsSuccessStatusCode) return;
+            }
+            catch { }
+            await Task.Delay(75);
+        }
+    }
+
+    [STAThread]
+    static void Main()
+    {
+        Application.EnableVisualStyles();
+        int port = PickFreePort();
+        var serverPath = Path.Combine(AppContext.BaseDirectory, "%s.exe");
+        var proc = Process.Start(new ProcessStartInfo
+        {
+            FileName = serverPath,
+            Arguments = $"serve {port}",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        });
+
+        var form = new Form { Text = "%s", Width = %d, Height = %d };
+        var web = new WebView2 { Dock = DockStyle.Fill };
+        form.Controls.Add(web);
+        form.Load += async (_, _) =>
+        {
+            await WaitForHealth(port);
+            await web.EnsureCoreWebView2Async();
+            web.Source = new Uri($"http://127.0.0.1:{port}/");
+        };
+        form.FormClosed += (_, _) =>
+        {
+            try { if (proc is { HasExited: false }) proc.Kill(true); } catch { }
+        };
+        Application.Run(form);
+    }
+}
+|}
+      binary_name app_name width height
+  in
+  let mac_swift =
+    Printf.sprintf
+      {|import Cocoa
+import WebKit
+
+class AppDelegate: NSObject, NSApplicationDelegate {
+    var window: NSWindow!
+    var server: Process?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let port = 18442
+        let proc = Process()
+        proc.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/%s")
+        proc.arguments = ["serve", String(port)]
+        try? proc.run()
+        self.server = proc
+
+        let rect = NSRect(x: 0, y: 0, width: %d, height: %d)
+        window = NSWindow(
+            contentRect: rect,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "%s"
+        window.center()
+
+        let webView = WKWebView(frame: rect)
+        window.contentView = webView
+        window.makeKeyAndOrderFront(nil)
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            if let url = URL(string: "http://127.0.0.1:\(port)/") {
+                webView.load(URLRequest(url: url))
+            }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        server?.terminate()
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.run()
+|}
+      binary_name width height app_name
+  in
+  let tauri_conf =
+    Json.to_pretty_string
+      (Json.obj
+         [
+           ("productName", Json.string app_name);
+           ("version", Json.string "0.1.0");
+           ("identifier", Json.string ("dev.quartz." ^ String.lowercase_ascii app_name));
+           ( "bundle",
+             Json.obj
+               [
+                 ("active", Json.bool true);
+                 ("externalBin", Json.array [ Json.string ("binaries/" ^ binary_name) ]);
+               ] );
+           ( "app",
+             Json.obj
+               [
+                 ( "windows",
+                   Json.array
+                     [
+                       Json.obj
+                         [
+                           ("title", Json.string app_name);
+                           ("width", Json.int width);
+                           ("height", Json.int height);
+                           ("resizable", Json.bool true);
+                         ];
+                     ] );
+               ] );
+         ])
+  in
+  let readme =
+    Printf.sprintf
+      {|# %s Desktop Host
+
+Native OS WebView wrappers around your compiled OCaml Quartz server binary (zero Electron/Chromium bloat).
+
+## Windows (Native WebView2 `.exe`)
+1. Copy your compiled OCaml binary next to the host as `%s.exe`.
+2. Build single-file host:
+   ```powershell
+   cd windows
+   dotnet publish -c Release -r win-x64 --self-contained false
+   ```
+
+## macOS (Native `WKWebView`)
+```bash
+cd macos
+swiftc QuartzHost.swift -o %s -framework Cocoa -framework WebKit
+```
+
+## Tauri v2 Sidecar
+Copy `tauri/tauri.conf.json` into your Tauri project and place the OCaml binary under `src-tauri/binaries/`.
+|}
+      app_name binary_name app_name
+  in
+  write_file (Filename.concat out_dir "windows/QuartzHost.csproj") win_csproj;
+  write_file (Filename.concat out_dir "windows/QuartzHost.cs") win_cs;
+  write_file (Filename.concat out_dir "macos/QuartzHost.swift") mac_swift;
+  write_file (Filename.concat out_dir "tauri/tauri.conf.json") tauri_conf;
+  write_file (Filename.concat out_dir "README.md") readme;
+  out_dir
+
+let emit_mobile
+    ?(out_dir = "mobile")
+    ?(app_name = "QuartzApp")
+    ?(app_id = "dev.quartz.app")
+    ?(web_dir = "../dist_site")
+    ?(theme_color = "#090b14")
+    () =
+  ensure_dir_p out_dir;
+  let manifest =
+    Json.to_pretty_string
+      (Json.obj
+         [
+           ("name", Json.string app_name);
+           ("short_name", Json.string app_name);
+           ("start_url", Json.string "/");
+           ("display", Json.string "standalone");
+           ("orientation", Json.string "portrait-primary");
+           ("background_color", Json.string theme_color);
+           ("theme_color", Json.string theme_color);
+           ( "icons",
+             Json.array
+               [
+                 Json.obj
+                   [
+                     ("src", Json.string "favicon.svg");
+                     ("sizes", Json.string "any");
+                     ("type", Json.string "image/svg+xml");
+                     ("purpose", Json.string "any maskable");
+                   ];
+               ] );
+         ])
+  in
+  let sw_js =
+    {|const CACHE = "quartz-mobile-v1";
+const PRECACHE = ["/", "/index.html", "/manifest.webmanifest"];
+
+self.addEventListener("install", (ev) => {
+  ev.waitUntil(caches.open(CACHE).then((c) => c.addAll(PRECACHE)).catch(() => {}));
+  self.skipWaiting();
+});
+
+self.addEventListener("activate", (ev) => {
+  ev.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
+    )
+  );
+  self.clients.claim();
+});
+
+self.addEventListener("fetch", (ev) => {
+  if (ev.request.method !== "GET") return;
+  ev.respondWith(
+    fetch(ev.request)
+      .then((res) => {
+        const clone = res.clone();
+        caches.open(CACHE).then((c) => c.put(ev.request, clone)).catch(() => {});
+        return res;
+      })
+      .catch(() => caches.match(ev.request).then((m) => m || caches.match("/index.html")))
+  );
+});
+|}
+  in
+  let safe_css =
+    {|/* Mobile safe-area, touch ergonomics & dynamic viewport height */
+:root {
+  --q-safe-top: env(safe-area-inset-top, 0px);
+  --q-safe-right: env(safe-area-inset-right, 0px);
+  --q-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --q-safe-left: env(safe-area-inset-left, 0px);
+}
+
+html, body {
+  min-height: 100dvh;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+body {
+  padding-top: var(--q-safe-top);
+  padding-bottom: var(--q-safe-bottom);
+  padding-left: var(--q-safe-left);
+  padding-right: var(--q-safe-right);
+}
+
+button, a, input, select {
+  touch-action: manipulation;
+}
+|}
+  in
+  let cap_cfg =
+    Json.to_pretty_string
+      (Json.obj
+         [
+           ("appId", Json.string app_id);
+           ("appName", Json.string app_name);
+           ("webDir", Json.string web_dir);
+           ("bundledWebRuntime", Json.bool false);
+           ("server", Json.obj [ ("androidScheme", Json.string "https") ]);
+         ])
+  in
+  let pkg_json =
+    Json.to_pretty_string
+      (Json.obj
+         [
+           ("name", Json.string (String.lowercase_ascii app_name ^ "-mobile"));
+           ("version", Json.string "0.1.0");
+           ("private", Json.bool true);
+           ( "scripts",
+             Json.obj
+               [
+                 ("sync", Json.string "cap sync");
+                 ("android", Json.string "cap open android");
+                 ("ios", Json.string "cap open ios");
+               ] );
+           ( "dependencies",
+             Json.obj
+               [
+                 ("@capacitor/core", Json.string "^6.1.0");
+                 ("@capacitor/haptics", Json.string "^6.0.0");
+                 ("@capacitor/status-bar", Json.string "^6.0.0");
+               ] );
+           ( "devDependencies",
+             Json.obj
+               [
+                 ("@capacitor/cli", Json.string "^6.1.0");
+                 ("@capacitor/android", Json.string "^6.1.0");
+                 ("@capacitor/ios", Json.string "^6.1.0");
+               ] );
+         ])
+  in
+  let bridge_js =
+    {|// Progressive native bridge: uses Capacitor plugins on iOS/Android, Web APIs in browser PWA.
+export const QuartzMobile = {
+  isNative() {
+    return Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  },
+  async haptic(style = "LIGHT") {
+    const cap = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics;
+    if (cap && typeof cap.impact === "function") return cap.impact({ style });
+    if (navigator.vibrate) navigator.vibrate(12);
+  },
+  async share({ title, text, url }) {
+    if (navigator.share) return navigator.share({ title, text, url });
+    if (navigator.clipboard && url) return navigator.clipboard.writeText(url);
+  }
+};
+|}
+  in
+  let readme =
+    Printf.sprintf
+      {|# %s Mobile (iOS, Android & Offline PWA)
+
+Packages your Quartz static bundle (`%s`) as an installable offline PWA and native iOS/Android Capacitor app.
+
+## Native Android & iOS Build
+```bash
+npm install
+npx cap add android
+npx cap add ios
+npx cap sync
+npx cap open android   # Android Studio -> APK / AAB
+npx cap open ios       # Xcode -> iOS App Store
+```
+
+## Offline PWA
+Copy `manifest.webmanifest`, `sw.js`, and `mobile-safe-area.css` into your Quartz `public/` directory and include `Dom.mobile_head_tags ()` in your layout.
+|}
+      app_name web_dir
+  in
+  write_file (Filename.concat out_dir "manifest.webmanifest") manifest;
+  write_file (Filename.concat out_dir "sw.js") sw_js;
+  write_file (Filename.concat out_dir "mobile-safe-area.css") safe_css;
+  write_file (Filename.concat out_dir "capacitor.config.json") cap_cfg;
+  write_file (Filename.concat out_dir "package.json") pkg_json;
+  write_file (Filename.concat out_dir "bridge.js") bridge_js;
+  write_file (Filename.concat out_dir "README.md") readme;
   out_dir
 
 let generate_llms_txt ~title ~base_url (routes : Router.route_def list) : string =

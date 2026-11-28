@@ -24,6 +24,7 @@
   charts
   components
   middleware
+  auth
   isr
   pubsub
   websocket

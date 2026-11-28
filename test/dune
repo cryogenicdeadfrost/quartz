@@ -1,6 +1,6 @@
 (tests
- (names test_quartz test_quartz_v4 test_v43)
- (modules test_quartz test_quartz_v4 test_v43)
+ (names test_quartz test_quartz_v4 test_v43 test_v44)
+ (modules test_quartz test_quartz_v4 test_v43 test_v44)
  (libraries quartz quartz.edge quartz.mirage quartz.vercel))
 
 (test

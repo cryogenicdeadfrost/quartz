@@ -46,6 +46,8 @@ let reject ~status ?(content_type = "application/json") msg =
     body = Json.to_string (Json.obj [ ("error", Json.string msg) ]);
   }
 
+let forbidden msg = reject ~status:"403 Forbidden" msg
+
 let with_header k v (r : res) =
   { r with headers = (k, v) :: List.remove_assoc k r.headers }
 
