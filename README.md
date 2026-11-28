@@ -7,6 +7,7 @@ Quartz is a full-stack web framework for OCaml (`>= 4.13` and `5.x`). It lets yo
 ## Why Quartz Exists
 
 Most web projects in OCaml stall for one of three reasons:
+
 1. You have to stitch together a dozen separate libraries for routing, HTML templating, forms, sessions, WebSockets, and CSS, or
 2. You hit a wall when you need a third-party JavaScript widget (Stripe, Chart.js, Monaco) or a standard SQLite/Postgres database and end up writing brittle boilerplate bindings.
 3. Cause I had waaaaay too much free time and I kinda like OCaml (screw you)
@@ -16,47 +17,6 @@ Quartz takes a practical approach:
 
 - **Native Server & Tooling (`quartz.unix`):** A multi-threaded HTTP/1.1 + WebSocket (RFC 6455) + Server-Sent Events server, crash-safe Write-Ahead Log (WAL), multi-backend database driver (`node:sqlite`, PostgreSQL, LibSQL/Turso Hrana HTTP, Redis RESP2), static site bundler, and a 6-stage accessibility/contrast auditor.
 - **Universal JS/NPM Plug (`Npm_plug` & `Npm_server_plug`):** Instead of hand-porting 2.5 million npm packages to OCaml, Quartz mounts browser packages directly via native ESM importmaps (`esm.sh`) and calls server-side Node/Bun packages over a persistent NDJSON stdio worker pool.
-
----
-
-## Repository Layout
-
-The codebase is organized by domain so you can find any subsystem in seconds:
-
-```text
-quartz/
-├── bin/
-│   └── main.ml                        # CLI entry point (`quartz dev`, `check`, `build`, `create`, `deploy`)
-├── examples/
-│   ├── counter_and_form.ml            # Minimal 25-line reactive counter + TUI demo
-│   └── starter_website.ml             # Complete out-of-the-box multi-page website + SQLite changelog
-├── lib/
-│   ├── core/                          # Pure OCaml core (`quartz.core` — zero Unix/C deps)
-│   │   ├── reactivity/                # signal.ml (Context, on_cleanup), promise.ml (Abort, Timers, Scope), resource.ml, debug_registry.ml
-│   │   ├── ui/                        # dom.ml (portal, error_boundary, lazy_load, query_selector), style.ml, contrast.ml, headless.ml, components.ml, charts.ml, scene3d.ml, tui.ml
-│   │   ├── web/                       # http.ml, router.ml (base_path), form.ml, middleware.ml (Api_router, error_handler), cookie.ml, multipart.ml, websocket.ml, pubsub.ml, isr.ml, app.ml
-│   │   ├── data/                      # io.ml, json.ml, es_std.ml (Url, Iter, Set_ops, Temporal, Emitter, Path), crypto_util.ml, i18n.ml, store.ml, sql.ml, jobs.ml
-│   │   └── bridge/                    # npm_plug.ml
-│   ├── runtime/                       # Target-specific execution engines
-│   │   ├── unix/                      # `quartz.unix`
-│   │   │   ├── server/                # server.ml (full REST verbs, /healthz, /readyz, dev proxy, graceful shutdown), unix_adapters.ml
-│   │   │   ├── net/                   # fetch.ml (HTTP/HTTPS outbound client + AbortController)
-│   │   │   ├── db/                    # db_driver.ml (SQLite, Postgres, LibSQL/Turso, Redis RESP2, Embedded WAL)
-│   │   │   ├── bridge/                # npm_server_plug.ml, import_dts.ml, import_html.ml
-│   │   │   └── tooling/               # vite.ml (CSS/JS minifier, Asset_manifest, 6-stage check, HMR), env.ml (.env loader), deploy.ml, scaffolder.ml
-│   │   ├── browser/                   # browser_runtime.ml (keyed DOM patcher, portals, lazy IntersectionObserver, WebGL2/WebGPU, WAI-ARIA, esm.sh)
-│   │   ├── edge/                      # edge_adapter.ml (Cloudflare Workers / WinterCG)
-│   │   ├── mirage/                    # mirage_adapter.ml (MirageOS 4 unikernel functor)
-│   │   └── vercel/                    # vercel_runtime.ml (Vercel Build Output v3)
-│   ├── adapters/                      # Optional opam ecosystem bridges
-│   │   ├── lwt/                       # quartz.lwt (Io.CONCURRENCY over Lwt)
-│   │   ├── re/                        # quartz.re (Form regex hook over re.pcre)
-│   │   ├── uutf/                      # quartz.intl_uutf (Unicode normalization via uutf + uucp)
-│   │   └── std/                       # quartz.std_adapters (Yojson AST bridge + Logs reporter)
-│   └── facade/
-│       └── quartz.ml                  # Single `open Quartz` ergonomic module
-└── test/                              # Unit and integration test suites (200+ assertions)
-```
 
 ---
 
@@ -143,8 +103,11 @@ let () =
 Quartz ships the everyday JavaScript/React/Solid/Express ergonomics natively in OCaml so you don't miss them when moving off Node:
 
 - **Async & Cancellation:** Deferred `Promise` (`with_resolvers`, `try_`, `all`, `race`, `any`, `all_settled`, `let*`/`let+`), `Abort` (`AbortController`, `Abort.timeout`, `Abort.any`), `Timers` (`set_timeout`, `set_interval`, `debounce`, `throttle`, `queue_microtask`), and `Scope.with_scope` (LIFO resource cleanup).
+
 - **UI & State Tools:** `Signal.map`/`filter`/`reduce`/`group_by`, `on_cleanup`, `use_persisted`, React-style `Context` (`create_context`/`provide_context`/`use_context`), `for_each`, `error_boundary`, `portal`, `lazy_load` (`IntersectionObserver`), `use_ref`, `query_selector`/`query_selector_all`, and custom DOM events.
+
 - **ES2025/2026 & Node Utilities:** `Url` + `Search_params`, lazy `Iter` (`Seq`) pipelines, `Set_ops`, `Regex_util.escape`, `Temporal` (`Duration`/`Instant`/`Plain_date`), `Emitter`, `Path`, and `.env` loading via `Env` (with `PUBLIC_` / `VITE_` client-safe filtering).
+
 - **Express/Vite Server & Build:** `api_put`/`api_patch`/`api_delete`/`api_options`, mounted `Api_router` sub-routers with `:param` matching, `Middleware.error_handler`, `/healthz` + `/readyz` probes, `SIGTERM`/`SIGINT` graceful shutdown, outbound `Fetch`, dev `~proxy`, CSS/JS minification, and content-hashed `Vite.Asset_manifest`.
 
 ```ocaml
