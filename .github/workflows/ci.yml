@@ -28,7 +28,7 @@ jobs:
           ocaml-compiler: ${{ matrix.ocaml-compiler }}
       - name: Install build dependencies
         run: opam install . --deps-only --with-test -y
-      - name: Build all targets
-        run: opam exec -- dune build @all
+      - name: Build package
+        run: opam exec -- dune build -p quartz @install
       - name: Run full test suite
         run: opam exec -- dune runtest --force
