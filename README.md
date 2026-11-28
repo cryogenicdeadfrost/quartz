@@ -2,6 +2,12 @@
 
 Quartz is a full-stack web framework for OCaml (`>= 4.13` and `5.x`). It lets you write reactive UI components, server-rendered HTML, parameterized SQL queries, WebSocket/SSE streams, and 3D WebGL2/WebGPU scenes in a single type-checked OCaml codebase without maintaining a separate JavaScript build pipeline.
 
+**Live Docs & Interactive Sandbox:** https://cryogenicdeadfrost.github.io/quartz-pages/
+
+```bash
+opam pin add quartz git+https://github.com/cryogenicdeadfrost/quartz.git#v4.4.0 -y
+```
+
 ---
 
 ## Why Quartz Exists
@@ -174,33 +180,55 @@ let () =
    opam exec -- dune exec quartz -- gen-plug stripe stripe.d.ts > stripe_plug.ml
    ```
 
+### Desktop Apps, Mobile PWAs, Pure-OCaml Auth & ~3.8 MB Containers (`v4.4.0`)
+
+One OCaml codebase now ships across browsers, desktop windows, phones, and tiny micro-containers with zero Electron or Node runtime overhead:
+
+- **Native Desktop Launcher (`Quartz.Desktop` / `quartz desktop`):** Boots your ~3 MB OCaml binary on an ephemeral `127.0.0.1` port guarded by a per-launch cryptographic token (`HttpOnly; SameSite=Strict`), polls TCP readiness cleanly, and opens an isolated `--user-data-dir` native app window across Windows, macOS, and Linux — closing the window exits the local server cleanly.
+- **Desktop & Mobile Packaging (`quartz deploy desktop` / `mobile`):** Emits native Windows WebView2 (`.csproj` + `.cs`), macOS `WKWebView` Swift, and Tauri v2 sidecar hosts, plus offline mobile PWAs (`manifest.webmanifest`, `sw.js`, `mobile-safe-area.css`, `Dom.mobile_head_tags`) and Capacitor 6 Android/iOS bundles.
+- **Pure-OCaml Auth (`Quartz.Auth`):** Zero-Unix PBKDF2-HMAC-SHA256 password hashing/verification, RFC 7519 HS256 JWT (`sign_jwt` / `verify_jwt`), RFC 7636 OAuth2 PKCE (`S256`), `set_auth_cookie` / `clear_auth_cookie`, and `Auth.require_jwt` middleware.
+- **Zero-Fat Containers & TinyVMs:** Multi-stage Alpine/musl builds strip down to a `~3.1 MB` static executable in `FROM scratch` (`~3.8 MB` total image) or compile directly into a `~6 MB` MirageOS 4 Solo5 unikernel via `Mirage_adapter.Make`.
+
+```ocaml
+open Quartz
+
+let secret = Env.require "JWT_SECRET"
+
+let protected_api =
+  let r = Api_router.create () in
+  Api_router.use r (Auth.require_jwt ~secret ());
+  Api_router.get r "/me" (fun _ req ->
+    let sub = Option.value ~default:"" (Middleware.header_opt "x-quartz-sub" req) in
+    Middleware.json_res (Json.obj [ ("user", Json.string sub) ]));
+  r
+
+(* Launch directly as a standalone Windows / macOS / Linux desktop window *)
+let () =
+  mount_router ~prefix:"/api" protected_api;
+  run_desktop ~title:"Quartz Desktop" ~width:1200 ~height:800 (fun () ->
+    div ~style:Style.[ p 24 ] [ h1 [ text "Zero-Electron OCaml Desktop" ] ])
+```
+
 ---
 
 ## Deployment Targets
 
-Generate production configs and standalone Edge/Serverless bundles (`quartz_edge.bc.js`) with `quartz deploy <target> [out_dir]`:
+Generate production configs, desktop/mobile wrappers, and standalone Edge/Serverless bundles (`quartz_edge.bc.js`) with `quartz deploy <target> [out_dir]`:
 
 ```bash
+opam exec -- dune exec quartz -- desktop                 # Instant zero-Electron native desktop window
+opam exec -- dune exec quartz -- deploy desktop ./desk   # Windows WebView2 (.csproj/.cs) + macOS WKWebView + Tauri v2
+opam exec -- dune exec quartz -- deploy mobile ./mobile  # Offline Mobile PWA + Capacitor 6 (Android / iOS)
+opam exec -- dune exec quartz -- deploy docker .         # Multi-stage static musl -> FROM scratch (~3.8 MB) + fly.toml
+opam exec -- dune exec quartz -- deploy mirage ./mirage  # MirageOS 4 Solo5 Unikernel (config.ml + unikernel.ml)
 opam exec -- dune exec quartz -- deploy pages .          # GitHub Pages (.github/workflows/pages.yml)
-
 opam exec -- dune exec quartz -- deploy ci .             # GitHub Actions CI (.github/workflows/ci.yml)
-
-opam exec -- dune exec quartz -- deploy docker .         # Multi-stage Alpine/musl Dockerfile + fly.toml
-
 opam exec -- dune exec quartz -- deploy caddy .          # Caddyfile for automatic HTTP/2, HTTP/3 & Let's Encrypt TLS
-
 opam exec -- dune exec quartz -- deploy cloudflare ./cf  # Cloudflare Worker (wrangler.toml + worker.js + quartz_edge.bc.js)
-
 opam exec -- dune exec quartz -- deploy vercel ./vc      # Vercel Build Output API v3 (Edge / Node / Native)
-
 opam exec -- dune exec quartz -- deploy deno ./deno      # Deno Deploy (deno.json + main.ts + quartz_edge.bc.js)
-
 opam exec -- dune exec quartz -- deploy bun ./bun        # Bun.serve + bun:sqlite (server.ts + quartz_edge.bc.js)
-
 opam exec -- dune exec quartz -- deploy lambda ./sam     # AWS Lambda Custom Runtime (template.yaml)
-
-opam exec -- dune exec quartz -- deploy mirage ./mirage  # MirageOS 4 Unikernel (config.ml + unikernel.ml)
-
 ```
 
 ---
