@@ -1,6 +1,6 @@
 (lang dune 2.9)
 (name quartz)
-(version 4.4.1)
+(version 4.4.2)
 
 (generate_opam_files true)
 

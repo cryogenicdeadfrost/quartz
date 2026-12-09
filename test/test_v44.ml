@@ -255,8 +255,37 @@ let test_hmr_supervisor_and_core_fixes () =
 
   let mob_head = Dom.mobile_head_tags () in
   assert_true "mobile_head_tags includes viewport-fit=cover" (contains mob_head "viewport-fit=cover");
-  assert_true "Version.current is 4.4.1" (Version.current = "4.4.1");
-  Printf.printf "  [PASS] Dev_supervisor lifecycle, HMR diff, Scene3d camera, code_block, Version\n%!"
+  assert_true "Version.current is 4.4.2" (Version.current = "4.4.2");
+
+  (* Security: bind address resolution & static path traversal hardening *)
+  assert_true "resolve_bind_addr loopback"
+    (Server.resolve_bind_addr "127.0.0.1" = Unix.inet_addr_loopback
+     && Server.resolve_bind_addr "localhost" = Unix.inet_addr_loopback);
+  assert_true "resolve_bind_addr any"
+    (Server.resolve_bind_addr "0.0.0.0" = Unix.inet_addr_any);
+  let sec_dir = Filename.concat (Filename.get_temp_dir_name ()) "quartz_v442_sec_test" in
+  rm_rf sec_dir;
+  let pub_dir = Filename.concat sec_dir "public" in
+  Deploy.ensure_dir_p pub_dir;
+  let wf p s = let oc = open_out_bin p in output_string oc s; close_out oc in
+  wf (Filename.concat sec_dir "secret.txt") "TOP_SECRET";
+  wf (Filename.concat pub_dir "ok.css") "body{margin:0}";
+  let mk_get path : Middleware.req =
+    { meth = "GET"; path; query = []; headers = []; body = ""; client_ip = "127.0.0.1" }
+  in
+  assert_true "serve_public_file serves valid asset"
+    (match Server.serve_public_file ~public_dir:pub_dir (mk_get "/ok.css") with
+     | Some r -> r.body = "body{margin:0}" | None -> false);
+  List.iter
+    (fun bad ->
+      assert_true ("serve_public_file blocks traversal: " ^ bad)
+        (Server.serve_public_file ~public_dir:pub_dir (mk_get bad) = None))
+    [ "/../secret.txt"; "/%2e%2e/secret.txt"; "/..\\secret.txt"; "/%5c..%5csecret.txt";
+      "/ok.css%00.png"; "/C:/Windows/win.ini"; "/./ok.css" ];
+  assert_true "serve_public_file rejects POST on static file"
+    (Server.serve_public_file ~public_dir:pub_dir { (mk_get "/ok.css") with meth = "POST" } = None);
+  rm_rf sec_dir;
+  Printf.printf "  [PASS] Dev_supervisor, HMR diff, path traversal & loopback bind security, Version\n%!"
 
 let () =
   Printf.printf "Running Quartz %s verification tests...\n%!" Version.tag;

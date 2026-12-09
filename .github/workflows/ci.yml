@@ -27,11 +27,30 @@ jobs:
         with:
           ocaml-compiler: ${{ matrix.ocaml-compiler }}
       - name: Install build dependencies
-        run: opam install . --deps-only --with-test -y
-      - name: Build package
-        run: opam exec -- dune build -p quartz @install
+        run: opam install . --deps-only --with-test --with-doc -y
+      - name: Build package and documentation
+        run: |
+          opam exec -- dune build -p quartz @install
+          opam exec -- dune build -p quartz @doc
       - name: Run full test suite
         run: opam exec -- dune runtest --force
+      - name: Verify all 9 scaffold templates compile cleanly
+        if: matrix.os == 'ubuntu-latest' && matrix.ocaml-compiler == '5.2.x'
+        shell: bash
+        run: |
+          opam install . -y
+          for t in minimal fullstack-saas static-blog realtime-collab webgl-3d js-hybrid; do
+            rm -rf "/tmp/q_create_$t"
+            opam exec -- quartz create "$t" "/tmp/q_create_$t"
+            (cd "/tmp/q_create_$t" && opam exec -- dune build @all)
+            rm -rf "/tmp/q_create_$t"
+          done
+          for t in saas docs api; do
+            rm -rf "/tmp/q_new_$t"
+            opam exec -- quartz new "$t" "/tmp/q_new_$t"
+            (cd "/tmp/q_new_$t" && opam exec -- dune build @all)
+            rm -rf "/tmp/q_new_$t"
+          done
 
   docker-scratch-smoke:
     runs-on: ubuntu-latest

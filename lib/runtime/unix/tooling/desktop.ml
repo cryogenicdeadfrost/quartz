@@ -266,4 +266,4 @@ let run
          ()));
   Printf.printf "  [quartz.desktop] launching %s on 127.0.0.1:%d (%d embedded assets)\n%!"
     title actual_port (List.length embedded_assets);
-  Server.run_browser ~port:actual_port ~title ~public_dir ~embedded_assets ?routes app
+  Server.run_browser ~host:"127.0.0.1" ~port:actual_port ~title ~public_dir ~embedded_assets ?routes app

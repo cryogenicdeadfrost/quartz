@@ -102,7 +102,9 @@ let template_minimal_main project_name =
 open Quartz
 
 let count = use_signal 0
-let email_field = Form.use_field ~label:"Email" ~validators:[ Form.required; Form.email ] ""
+let email_field =
+  Form.create_field
+    (Form.chain (Form.non_empty ~msg:"Email is required") (Form.email ~msg:"Enter a valid email"))
 
 let view () =
   div ~style:Style.[ p 32; max_w 720; mx_auto; flex_col; gap 16 ] [
@@ -116,7 +118,7 @@ let view () =
       btn ~on_click:(fun () -> Signal.update count (fun n -> n + 1)) "Increment";
       rx_text (fun () -> Printf.sprintf "Count = %%d" !~count);
     ];
-    Form.input_view email_field;
+    Form.view_input ~label:"Email" ~placeholder:"you@example.com" email_field;
   ]
 
 let routes = [
@@ -124,6 +126,7 @@ let routes = [
 ]
 
 let () =
+  use_middleware (Middleware.security_headers ());
   run_browser ~port:8080 ~title:"%s" ~routes view
 |} project_name project_name project_name
 
@@ -165,7 +168,7 @@ let render_tasks () =
       let id = Option.value (Sql.get_int "id" r) ~default:0 in
       let title = Option.value (Sql.get_string "title" r) ~default:"Untitled" in
       let status = Option.value (Sql.get_string "status" r) ~default:"active" in
-      li ~key:(string_of_int id)
+      li ~attrs:[ Dom.attr "data-q-key" (string_of_int id) ]
         ~style:Style.[ p 16; rounded 8; bg Palette.slate_900; flex_row; justify_between; items_center ]
         [
           span ~style:Style.[ font_bold ] [ text title ];
@@ -276,12 +279,12 @@ let view () =
     ];
     btn ~on_click:(fun () ->
       let msg = Printf.sprintf "Event #%%d broadcasted" (List.length !~messages) in
-      Pubsub.publish ~topic:"telemetry" msg;
+      ignore (Pubsub.publish ~topic:"telemetry" msg);
       Signal.update messages (fun ms -> msg :: ms))
       "Broadcast Event";
     ul ~style:Style.[ flex_col; gap 8 ]
       (List.mapi (fun i m ->
-        li ~key:(string_of_int i)
+        li ~attrs:[ Dom.attr "data-q-key" (string_of_int i) ]
           ~style:Style.[ p 12; rounded 8; bg Palette.slate_900; font_mono; text_sm ]
           [ text m ]
       ) !~messages);

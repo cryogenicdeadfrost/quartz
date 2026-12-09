@@ -236,6 +236,9 @@ let on_shutdown = Server.on_shutdown
 let use_middleware = Server.use_middleware
 let publish_event = Pubsub.publish
 
+(* Guarantee native OS CSPRNG & Unix wall-clock hooks are registered on `open Quartz` *)
+let () = ignore (Unix_adapters.csprng_backend ())
+
 (* 9. Multi-Target Renderers, Server & Vite-Style CLI *)
 let render_html = Dom.render_to_string
 let render_tui = Tui.render_tui

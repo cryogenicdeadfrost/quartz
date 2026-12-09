@@ -5,7 +5,7 @@ Quartz is a full-stack web framework for OCaml (`>= 4.13` and `5.x`). It lets yo
 **Live Docs & Interactive Sandbox:** https://cryogenicdeadfrost.github.io/quartz-pages/
 
 ```bash
-opam pin add quartz git+https://github.com/cryogenicdeadfrost/quartz.git#v4.4.1 -y
+opam pin add quartz git+https://github.com/cryogenicdeadfrost/quartz.git#v4.4.2 -y
 ```
 
 ---
@@ -70,6 +70,47 @@ opam exec -- dune exec quartz -- create fullstack-saas ./my-saas-app
 | `realtime-collab` | RFC 6455 WebSocket rooms, PubSub topics, and live SSE event stream |
 | `webgl-3d` | Declarative 3D meshes (`Torus`, `Sphere`, `Box`), WebGL2/WebGPU shaders, RK4 springs |
 | `js-hybrid` | Client ESM widgets (`Npm_plug`) + server-side Node worker IPC (`Npm_server_plug`) |
+
+### 4. Build a Website from Scratch (Zero Templates Needed)
+
+You only need three small files to build a full-stack app using `open Quartz` directly:
+
+```lisp
+; dune-project
+(lang dune 3.0)
+(name my_site)
+
+; bin/dune
+(executable
+ (name main)
+ (libraries quartz unix threads))
+```
+
+```ocaml
+(* bin/main.ml *)
+open Quartz
+
+let counter = use_signal 0
+
+let home _params =
+  div ~style:Style.[ p 32; max_w 720; mx_auto; flex_col; gap 16 ] [
+    h1 ~style:Style.[ text_3xl; bold ] [ text "Built from Scratch in OCaml" ];
+    rx (fun () -> p [ textf "Clicks: %d" !~counter ]);
+    btn ~variant:Primary ~on_click:(fun () -> Signal.update counter succ) "+1";
+  ]
+
+let () =
+  use_middleware (Middleware.security_headers ());
+  use_middleware (Middleware.rate_cop ~max_burst:60.0 ~refill_per_sec:20.0 ());
+  let api = Api_router.create () in
+  Api_router.get api "/ping" (fun _ _ ->
+    Middleware.json_res (Json.obj [ ("ok", Json.bool true); ("csprng", Json.string (Unix_adapters.csprng_backend ())) ]));
+  mount_router ~prefix:"/api" api;
+  let routes = [ route ~title:"Home" "/" home ] in
+  run_browser ~host:"127.0.0.1" ~port:3000 ~title:"My Site" ~routes (fun () -> Router.router routes)
+```
+
+Run it as a web server (`dune exec bin/main.exe`), swap `run_browser` for `run_desktop` to launch an isolated desktop window on loopback, or run `quartz deploy docker .` to ship a `3.36 MB` `FROM scratch` container.
 
 ---
 

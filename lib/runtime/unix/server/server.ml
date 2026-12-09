@@ -86,21 +86,24 @@ let write_all_substring fd s =
     if wrote <= 0 then off := len else off := !off + wrote
   done
 
-let read_full_http_request fd (buf_ref : string ref) : Http.parsed_request option =
+let read_full_http_request ?(max_bytes = 10_485_760) fd (buf_ref : string ref) : Http.parsed_request option =
   let tmp = Bytes.create 8192 in
+  let hard_cap = max_bytes + 32768 in
   let rec loop () =
-    match Http.try_parse_request !buf_ref with
-    | Http.Complete (req, rem) ->
-      buf_ref := rem;
-      Some req
-    | Http.Malformed _ -> None
-    | Http.Need_more_bytes ->
-      let n = Unix.read fd tmp 0 8192 in
-      if n <= 0 then None
-      else (
-        buf_ref := !buf_ref ^ Bytes.sub_string tmp 0 n;
-        loop ()
-      )
+    if String.length !buf_ref > hard_cap then None
+    else
+      match Http.try_parse_request ~max_body_bytes:max_bytes !buf_ref with
+      | Http.Complete (req, rem) ->
+        buf_ref := rem;
+        Some req
+      | Http.Malformed _ -> None
+      | Http.Need_more_bytes ->
+        let n = Unix.read fd tmp 0 8192 in
+        if n <= 0 then None
+        else (
+          buf_ref := !buf_ref ^ Bytes.sub_string tmp 0 n;
+          loop ()
+        )
   in
   loop ()
 
@@ -108,24 +111,55 @@ let peer_ip_of_sockaddr = function
   | Unix.ADDR_INET (addr, _) -> Unix.string_of_inet_addr addr
   | Unix.ADDR_UNIX s -> s
 
+let url_decode_path (s : string) : string option =
+  let len = String.length s in
+  let b = Buffer.create len in
+  let rec loop i =
+    if i >= len then Some (Buffer.contents b)
+    else if s.[i] = '%' then
+      if i + 2 >= len then None
+      else
+        let hex = String.sub s (i + 1) 2 in
+        match int_of_string_opt ("0x" ^ hex) with
+        | Some code when code > 0 && code <= 255 ->
+          Buffer.add_char b (Char.chr code);
+          loop (i + 3)
+        | _ -> None
+    else (
+      Buffer.add_char b s.[i];
+      loop (i + 1)
+    )
+  in
+  loop 0
+
+let resolve_bind_addr (host : string) : Unix.inet_addr =
+  match String.lowercase_ascii (String.trim host) with
+  | "" | "0.0.0.0" | "*" -> Unix.inet_addr_any
+  | "127.0.0.1" | "localhost" -> Unix.inet_addr_loopback
+  | raw -> (try Unix.inet_addr_of_string raw with _ -> Unix.inet_addr_loopback)
+
 let serve_public_file ~public_dir req : Middleware.res option =
-  if not (Sys.file_exists public_dir && Sys.is_directory public_dir) then None
+  if (req.Middleware.meth <> "GET" && req.meth <> "HEAD")
+     || not (Sys.file_exists public_dir && Sys.is_directory public_dir) then None
   else
-    let rel =
+    let raw_rel =
       if String.length req.Middleware.path > 0 && req.path.[0] = '/' then
         String.sub req.path 1 (String.length req.path - 1)
       else req.path
     in
-    (* Prevent path traversal *)
-    if String.contains rel '\000' || rel = "" then None
-    else
-      let segs = String.split_on_char '/' rel in
-      if List.exists (fun s -> s = ".." || s = ".") segs then None
+    match url_decode_path raw_rel with
+    | None -> None
+    | Some rel ->
+      (* Reject null bytes, Windows backslashes, drive prefixes, and dot-traversal segments *)
+      if rel = "" || String.contains rel '\000' || String.contains rel '\\' || String.contains rel ':' then None
       else
-        let disk_path =
-          List.fold_left Filename.concat public_dir segs
-        in
-        if Sys.file_exists disk_path && not (Sys.is_directory disk_path) then
+        let segs = String.split_on_char '/' rel in
+        if List.exists (fun s -> s = "" || s = ".." || s = ".") segs then None
+        else
+          let disk_path =
+            List.fold_left Filename.concat public_dir segs
+          in
+          if Sys.file_exists disk_path && not (Sys.is_directory disk_path) then
           let ic = open_in_bin disk_path in
           let content =
             Fun.protect
@@ -269,11 +303,14 @@ let serve_embedded_asset (embedded : (string * string) list) (req : Middleware.r
       Some (Middleware.ok ~content_type:ct ~headers:[ ("Cache-Control", cc) ] out_body)
 
 let run_browser
+    ?(host = "0.0.0.0")
     ?(port = 8080)
     ?(title = "Quartz Studio Server")
     ?(public_dir = "public")
     ?(embedded_assets = [])
     ?(workers = 8)
+    ?(secure_cookies = false)
+    ?(max_request_bytes = 10_485_760)
     ?routes
     ?(redirects = [])
     ?(proxy = [])
@@ -373,7 +410,7 @@ let run_browser
         App_impl.title;
         session_secret = secret;
         session_ttl_s = 86400;
-        secure_cookies = false;
+        secure_cookies;
         client_script = client_runtime_js;
         routes = effective_routes;
         redirects;
@@ -394,10 +431,11 @@ let run_browser
   let app_mu = Mutex.create () in
   let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
   Unix.setsockopt sock Unix.SO_REUSEADDR true;
-  Unix.bind sock (Unix.ADDR_INET (Unix.inet_addr_any, port));
+  let bind_addr = resolve_bind_addr host in
+  Unix.bind sock (Unix.ADDR_INET (bind_addr, port));
   Unix.listen sock 128;
   Printf.printf "\n  QUARTZ %s MULTI-THREADED HTTP/1.1 + WS + SSE + LIVEVIEW SERVER\n" Version.tag;
-  Printf.printf "  -> Local:   http://localhost:%d/\n" port;
+  Printf.printf "  -> Listen:  http://%s:%d/\n" (if host = "0.0.0.0" then "localhost" else host) port;
   Printf.printf "  -> Workers: %d OS threads | CSPRNG: %s | Keep-Alive\n\n%!"
     workers (Unix_adapters.csprng_backend ());
   let accepted = ref 0 in
@@ -414,7 +452,7 @@ let run_browser
         let buf = ref "" in
         let keep_conn = ref true in
         while !keep_conn do
-          match read_full_http_request client_fd buf with
+          match read_full_http_request ~max_bytes:max_request_bytes client_fd buf with
           | None -> keep_conn := false
           | Some parsed ->
             let clean_path, query = Http.split_url_and_query parsed.target in
