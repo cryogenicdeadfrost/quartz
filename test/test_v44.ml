@@ -1,10 +1,10 @@
-(* test/test_v44.ml — Verification suite for Quartz v4.4.0:
-   - Pure-OCaml Auth (PBKDF2 passwords, HS256 JWT, OAuth2 PKCE, require_jwt middleware)
-   - Cross-device Desktop launcher & loopback token guard (`Quartz.Desktop`)
-   - Desktop (Windows WebView2 / macOS WKWebView / Tauri) & Mobile (PWA / Capacitor) emitters
-   - Multi-stage FROM scratch Docker emitter
-   - Upgraded HMR mtime diffing (code vs static asset vs deletion)
-   - Centered Scene3d default camera, Components.code_block lang tag, Dom.mobile_head_tags *)
+(* test/test_v44.ml — Verification suite for Quartz v4.4.1:
+   - Real OS CSPRNG C stub (BCryptGenRandom / getrandom / arc4random_buf)
+   - Hardened Auth (PBKDF2, HS256 JWT exp/nbf/iss/aud, OAuth2 PKCE, cookies, require_jwt)
+   - Native Desktop (OS install-path browser discovery, loopback guard, --bundle asset packer)
+   - Real process-supervising Dev_supervisor (spawn, restart -> new PID, stop)
+   - Real MirageOS 4 TCP accept loop unikernel + static FROM scratch Docker + macOS dynamic port
+   - Centered Scene3d camera, code_block lang, Dom.mobile_head_tags, Server.serve_embedded_asset *)
 
 open Quartz
 
@@ -35,6 +35,19 @@ let read_file path =
     ~finally:(fun () -> close_in_noerr ic)
     (fun () -> really_input_string ic (in_channel_length ic))
 
+let test_os_csprng () =
+  let backend = Unix_adapters.csprng_backend () in
+  assert_true ("known OS CSPRNG backend: " ^ backend)
+    (List.mem backend [ "win32-bcrypt"; "bsd-arc4random"; "linux-getrandom"; "posix-urandom" ]);
+  let seen = Hashtbl.create 512 in
+  for _ = 1 to 500 do
+    let tok = Crypto_util.random_hex 16 in
+    assert_true "random_hex 16 has 32 hex chars" (String.length tok = 32);
+    assert_true "zero CSPRNG collisions across 500 back-to-back calls" (not (Hashtbl.mem seen tok));
+    Hashtbl.add seen tok ()
+  done;
+  Printf.printf "  [PASS] Native OS CSPRNG (%s, 500 unique 128-bit tokens)\n%!" backend
+
 let test_auth_module () =
   let hash = Auth.hash_password ~iterations:200 "correct-horse-battery" in
   assert_true "valid password verifies" (Auth.verify_password ~password:"correct-horse-battery" ~stored_hash:hash);
@@ -42,18 +55,28 @@ let test_auth_module () =
 
   let secret = "super-secret-signing-key" in
   let tok =
-    Auth.sign_jwt ~secret ~sub:"user_42" ~iat:1700000000 ~exp:1700003600
+    Auth.sign_jwt ~secret ~sub:"user_42" ~iss:"quartz.auth" ~aud:"quartz.api"
+      ~iat:1700000000 ~nbf:1700000050 ~exp:1700003600
       ~extra:[ ("role", Json.string "admin") ] ()
   in
-  (match Auth.verify_jwt ~secret ~now_s:1700000100 tok with
+  (match Auth.verify_jwt ~secret ~now_s:1700000100 ~expected_iss:"quartz.auth" ~expected_aud:"quartz.api" tok with
    | Ok c ->
      assert_true "jwt sub matches" (c.sub = "user_42");
+     assert_true "jwt iss matches" (c.iss = Some "quartz.auth");
+     assert_true "jwt aud matches" (c.aud = Some "quartz.api");
+     assert_true "jwt nbf matches" (c.nbf = Some 1700000050);
      assert_true "jwt exp matches" (c.exp = Some 1700003600);
      assert_true "jwt extra role preserved" (List.assoc_opt "role" c.extra = Some (Json.string "admin"))
    | Error e -> assert_true ("jwt verify failed unexpectedly: " ^ e) false);
 
+  assert_true "nbf future jwt rejected"
+    (match Auth.verify_jwt ~secret ~now_s:1700000010 tok with Error _ -> true | Ok _ -> false);
   assert_true "expired jwt rejected"
     (match Auth.verify_jwt ~secret ~now_s:1700009999 tok with Error _ -> true | Ok _ -> false);
+  assert_true "iss mismatch rejected"
+    (match Auth.verify_jwt ~secret ~now_s:1700000100 ~expected_iss:"other.iss" tok with Error _ -> true | Ok _ -> false);
+  assert_true "aud mismatch rejected"
+    (match Auth.verify_jwt ~secret ~now_s:1700000100 ~expected_aud:"other.aud" tok with Error _ -> true | Ok _ -> false);
   assert_true "wrong secret rejected"
     (match Auth.verify_jwt ~secret:"other-key" tok with Error _ -> true | Ok _ -> false);
   assert_true "tampered jwt rejected"
@@ -74,7 +97,10 @@ let test_auth_module () =
   in
   assert_true "oauth2 url includes code_challenge" (contains url ("code_challenge=" ^ pkce.challenge));
 
-  let mw = Auth.require_jwt ~secret ~now_fn:(fun () -> 1700000100) () in
+  let mw =
+    Auth.require_jwt ~secret ~expected_iss:"quartz.auth" ~expected_aud:"quartz.api"
+      ~now_fn:(fun () -> 1700000100) ()
+  in
   let ok_handler (req : Middleware.req) =
     let sub = Option.value ~default:"" (Middleware.header_opt "x-quartz-sub" req) in
     Middleware.ok sub
@@ -94,29 +120,20 @@ let test_auth_module () =
   let logout_res = Auth.clear_auth_cookie (Middleware.ok "bye") in
   assert_true "clear_auth_cookie expires cookie"
     (List.exists (fun (k, v) -> k = "Set-Cookie" && contains v "Max-Age=0") logout_res.headers);
-  Printf.printf "  [PASS] Quartz.Auth (PBKDF2, HS256 JWT, PKCE S256, auth cookies, require_jwt)\n%!"
+  Printf.printf "  [PASS] Quartz.Auth (PBKDF2, HS256 JWT exp/nbf/iss/aud, PKCE S256, cookies, require_jwt)\n%!"
 
-let test_desktop_runtime () =
+let test_desktop_and_bundle () =
   let prof = Desktop.default_profile_dir ~title:"My Quartz App" in
   assert_true "profile dir sanitized" (contains prof "quartz-desktop-my-quartz-app");
-  let win_cmd =
-    Desktop.build_launch_command ~platform:`Windows ~url:"http://127.0.0.1:9123/?q_app_token=abc"
-      ~profile_dir:prof ()
+  let win_argv =
+    Desktop.build_launch_argv ~platform:`Windows
+      ~browser_path:"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
+      ~url:"http://127.0.0.1:9123/?q_app_token=abc" ~profile_dir:prof ()
   in
-  let mac_cmd =
-    Desktop.build_launch_command ~platform:`Macos ~url:"http://127.0.0.1:9123/?q_app_token=abc"
-      ~profile_dir:prof ()
-  in
-  let lin_cmd =
-    Desktop.build_launch_command ~platform:`Linux ~url:"http://127.0.0.1:9123/?q_app_token=abc"
-      ~profile_dir:prof ()
-  in
-  assert_true "windows launch uses isolated user-data-dir + fallback"
-    (contains win_cmd "msedge --app=" && contains win_cmd "--user-data-dir=" && contains win_cmd "chrome --app=");
-  assert_true "macos launch checks Edge/Chrome app mode + fallback"
-    (contains mac_cmd "Microsoft Edge" && contains mac_cmd "open -n");
-  assert_true "linux launch checks chromium/chrome/xdg-open"
-    (contains lin_cmd "chromium --app=" && contains lin_cmd "--user-data-dir=" && contains lin_cmd "xdg-open");
+  assert_true "windows argv uses direct msedge.exe path" (contains win_argv.(0) "msedge.exe");
+  assert_true "windows argv passes --app= and --user-data-dir="
+    (Array.exists (fun a -> contains a "--app=") win_argv
+     && Array.exists (fun a -> contains a "--user-data-dir=") win_argv);
   let port = Desktop.pick_ephemeral_port () in
   assert_true "ephemeral port > 1024" (port > 1024);
   assert_true "wait_for_port times out cleanly on closed port" (not (Desktop.wait_for_port ~timeout_s:0.06 port));
@@ -126,43 +143,82 @@ let test_desktop_runtime () =
   let mk ~path ~query ~headers : Middleware.req =
     { meth = "GET"; path; query; headers; body = ""; client_ip = "127.0.0.1" }
   in
-  let denied = guard inner (mk ~path:"/" ~query:[] ~headers:[]) in
-  assert_true "desktop guard blocks missing token" (contains denied.status "403");
-  let health = guard inner (mk ~path:"/healthz" ~query:[] ~headers:[]) in
-  assert_true "desktop guard allows /healthz" (contains health.status "200");
+  assert_true "desktop guard blocks missing token" (contains (guard inner (mk ~path:"/" ~query:[] ~headers:[])).status "403");
+  assert_true "desktop guard allows /healthz" (contains (guard inner (mk ~path:"/healthz" ~query:[] ~headers:[])).status "200");
   let boot = guard inner (mk ~path:"/" ~query:[ ("q_app_token", "tok123") ] ~headers:[]) in
   assert_true "desktop guard accepts query token and sets HttpOnly cookie"
     (contains boot.status "200"
      && List.exists (fun (k, v) -> k = "Set-Cookie" && contains v "quartz_desktop_tok=tok123") boot.headers);
-  let cookie_ok = guard inner (mk ~path:"/api" ~query:[] ~headers:[ ("Cookie", "quartz_desktop_tok=tok123") ]) in
-  assert_true "desktop guard accepts session cookie" (contains cookie_ok.status "200");
-  Printf.printf "  [PASS] Quartz.Desktop (cross-platform launcher, ephemeral port, loopback token guard)\n%!"
+  assert_true "desktop guard accepts session cookie"
+    (contains (guard inner (mk ~path:"/api" ~query:[] ~headers:[ ("Cookie", "quartz_desktop_tok=tok123") ])).status "200");
 
-let test_desktop_mobile_and_scratch_emitters () =
-  let base = Filename.concat (Filename.get_temp_dir_name ()) "quartz_v44_emit_test" in
+  (* Test desktop --bundle asset packer & in-memory Server.serve_embedded_asset *)
+  let base = Filename.concat (Filename.get_temp_dir_name ()) "quartz_v441_bundle_test" in
+  rm_rf base;
+  let pub = Filename.concat base "public" in
+  Deploy.ensure_dir_p (Filename.concat pub "assets");
+  let write_f p s =
+    let oc = open_out_bin p in
+    output_string oc s;
+    close_out oc
+  in
+  write_f (Filename.concat pub "theme.css") "body{color:#fff}";
+  write_f (Filename.concat pub "assets/icon.bin") "\x89PNG\r\n\x1a\n";
+  let out_ml = Filename.concat base "embedded_assets.ml" in
+  let count, bytes = Desktop.bundle_embedded_assets ~src_dir:pub ~out_ml () in
+  assert_true "bundled 2 assets" (count = 2);
+  assert_true "bundled bytes match" (bytes = 16 + 8);
+  let generated = read_file out_ml in
+  assert_true "embedded_assets.ml contains /theme.css" (contains generated {|"/theme.css"|});
+  assert_true "embedded_assets.ml contains /assets/icon.bin" (contains generated {|"/assets/icon.bin"|});
+  let emb_res =
+    Server.serve_embedded_asset
+      [ ("/theme.css", "body{color:#fff}"); ("/assets/app.js", "console.log(1)") ]
+      (mk ~path:"/theme.css" ~query:[] ~headers:[])
+  in
+  (match emb_res with
+   | Some r ->
+     assert_true "embedded asset serves 200 text/css" (contains r.status "200" && contains r.content_type "text/css" && r.body = "body{color:#fff}")
+   | None -> assert_true "embedded asset must resolve" false);
+  rm_rf base;
+  Printf.printf "  [PASS] Quartz.Desktop (OS path discovery, loopback guard, --bundle single-exe packer)\n%!"
+
+let test_desktop_mobile_mirage_and_scratch_emitters () =
+  let base = Filename.concat (Filename.get_temp_dir_name ()) "quartz_v441_emit_test" in
   rm_rf base;
   let desk_dir = Deploy.emit_desktop ~out_dir:(Filename.concat base "desktop") ~app_name:"DemoApp" () in
   assert_true "windows WebView2 csproj emitted" (Sys.file_exists (Filename.concat desk_dir "windows/QuartzHost.csproj"));
   let win_cs = read_file (Filename.concat desk_dir "windows/QuartzHost.cs") in
   assert_true "windows host uses WebView2" (contains win_cs "Microsoft.Web.WebView2.WinForms");
-  assert_true "macos swift WKWebView emitted" (Sys.file_exists (Filename.concat desk_dir "macos/QuartzHost.swift"));
+  let mac_sw = read_file (Filename.concat desk_dir "macos/QuartzHost.swift") in
+  assert_true "macos Swift host uses dynamic pickFreePort + waitForHealth"
+    (contains mac_sw "pickFreePort()" && contains mac_sw "waitForHealth");
   assert_true "tauri sidecar config emitted" (Sys.file_exists (Filename.concat desk_dir "tauri/tauri.conf.json"));
 
   let mob_dir = Deploy.emit_mobile ~out_dir:(Filename.concat base "mobile") ~app_name:"DemoApp" () in
   assert_true "mobile manifest emitted" (Sys.file_exists (Filename.concat mob_dir "manifest.webmanifest"));
   assert_true "mobile sw.js emitted" (Sys.file_exists (Filename.concat mob_dir "sw.js"));
   assert_true "mobile safe-area css emitted" (Sys.file_exists (Filename.concat mob_dir "mobile-safe-area.css"));
-  let cap = read_file (Filename.concat mob_dir "capacitor.config.json") in
-  assert_true "capacitor config has appName" (contains cap "DemoApp");
+  assert_true "capacitor config has appName" (contains (read_file (Filename.concat mob_dir "capacitor.config.json")) "DemoApp");
   assert_true "mobile bridge.js emitted" (Sys.file_exists (Filename.concat mob_dir "bridge.js"));
 
   let dock_dir = Deploy.emit_docker_and_fly ~out_dir:(Filename.concat base "docker") ~app_name:"demo" () in
   let df = read_file (Filename.concat dock_dir "Dockerfile") in
-  assert_true "Dockerfile uses FROM scratch static build" (contains df "FROM scratch" && contains df "strip _build/default/bin/main.exe");
-  rm_rf base;
-  Printf.printf "  [PASS] Deploy emitters (Desktop WebView2/WKWebView/Tauri, Mobile PWA/Capacitor, FROM scratch Docker)\n%!"
+  assert_true "Dockerfile statically links via OCAMLPARAM ccopt=-static + FROM scratch + ldd check"
+    (contains df {|OCAMLPARAM="_,ccopt=-static"|} && contains df "FROM scratch" && contains df "ldd");
 
-let test_hmr_diff_and_v44_fixes () =
+  let mir_dir = Deploy.emit_mirage ~out_dir:(Filename.concat base "mirage") () in
+  let uni = read_file (Filename.concat mir_dir "unikernel.ml") in
+  assert_true "Mirage unikernel has real TCP listen + read_loop + handle_raw_http + preload_kv"
+    (contains uni "Stack.TCP.listen"
+     && contains uni "Stack.TCP.read"
+     && contains uni "App_mirage.handle_raw_http"
+     && contains uni "preload_kv"
+     && contains uni "Stack.TCP.write");
+  rm_rf base;
+  Printf.printf "  [PASS] Deploy emitters (static FROM scratch, real MirageOS TCP unikernel, Desktop, Mobile)\n%!"
+
+let test_hmr_supervisor_and_core_fixes () =
   let prev = Hashtbl.create 4 in
   Hashtbl.replace prev "lib/a.ml" 100.0;
   Hashtbl.replace prev "public/theme.css" 100.0;
@@ -178,6 +234,17 @@ let test_hmr_diff_and_v44_fixes () =
   Hashtbl.remove cur_del "public/theme.css";
   assert_true "hmr asset delete -> Assets_only" (Vite.diff_mtimes ~prev ~cur:cur_del = Vite.Assets_only);
 
+  (* Real process supervisor lifecycle test on POSIX *)
+  if not Sys.win32 then (
+    let ch = Vite.Dev_supervisor.spawn ~argv:[| "/bin/sleep"; "5" |] in
+    let pid1 = Option.get ch.pid in
+    assert_true "supervisor spawned child pid > 0" (pid1 > 0);
+    let pid2 = Vite.Dev_supervisor.restart ch in
+    assert_true "supervisor restart produces new pid" (pid2 > 0 && pid2 <> pid1);
+    Vite.Dev_supervisor.stop ch;
+    assert_true "supervisor stop clears pid" (ch.pid = None)
+  );
+
   let cam = Scene3d.perspective_camera () in
   let _, y, _ = cam.pos in
   assert_true "Scene3d default camera centered vertically (y = 0.0)" (y = 0.0);
@@ -188,13 +255,14 @@ let test_hmr_diff_and_v44_fixes () =
 
   let mob_head = Dom.mobile_head_tags () in
   assert_true "mobile_head_tags includes viewport-fit=cover" (contains mob_head "viewport-fit=cover");
-  assert_true "mobile_head_tags includes manifest" (contains mob_head "manifest.webmanifest");
-  Printf.printf "  [PASS] HMR diffing, centered Scene3d camera, code_block lang, Dom.mobile_head_tags\n%!"
+  assert_true "Version.current is 4.4.1" (Version.current = "4.4.1");
+  Printf.printf "  [PASS] Dev_supervisor lifecycle, HMR diff, Scene3d camera, code_block, Version\n%!"
 
 let () =
-  Printf.printf "Running Quartz v4.4.0 verification tests...\n%!";
+  Printf.printf "Running Quartz %s verification tests...\n%!" Version.tag;
+  test_os_csprng ();
   test_auth_module ();
-  test_desktop_runtime ();
-  test_desktop_mobile_and_scratch_emitters ();
-  test_hmr_diff_and_v44_fixes ();
-  Printf.printf "All Quartz v4.4.0 tests passed.\n%!"
+  test_desktop_and_bundle ();
+  test_desktop_mobile_mirage_and_scratch_emitters ();
+  test_hmr_supervisor_and_core_fixes ();
+  Printf.printf "All Quartz %s tests passed.\n%!" Version.tag

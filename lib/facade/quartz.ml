@@ -1,8 +1,9 @@
-(* Top-level ergonomic facade for Quartz v4.0 ("One Core, Many Targets").
+(* Top-level ergonomic facade for Quartz ("One Core, Many Targets").
    `open Quartz` gives access to every core, browser, edge, mirage, vercel,
-   and unix subsystem + all backward-compatible v3 hooks & UI helpers. *)
+   and unix subsystem + all backward-compatible hooks & UI helpers. *)
 
 (* 1. Pure Core Subsystems (`quartz.core` -- Zero Unix dependencies) *)
+module Version = Quartz_core.Version
 module Io = Quartz_core.Io
 module Json = Quartz_core.Json
 module Crypto_util = Quartz_core.Crypto_util

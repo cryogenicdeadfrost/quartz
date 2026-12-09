@@ -4,6 +4,9 @@
  (name quartz_unix)
  (public_name quartz.unix)
  (libraries quartz.core quartz.browser quartz.edge quartz.mirage unix threads)
+ (foreign_stubs
+  (language c)
+  (names quartz_csprng_stubs))
  (modules
   unix_adapters
   db_driver

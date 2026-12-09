@@ -1,6 +1,6 @@
 (lang dune 2.9)
 (name quartz)
-(version 4.4.0)
+(version 4.4.1)
 
 (generate_opam_files true)
 
@@ -14,7 +14,6 @@
 (package
  (name quartz)
  (synopsis "Full-stack reactive UI, WCAG styling, middleware server, and custom renderer engine in pure OCaml")
- (description "Quartz brings React/Svelte ergonomics, Tailwind-style type-safe CSS with WCAG 2.1 contrast math, Express/NestJS-style middleware, ISR/SSE, and multi-target custom renderers (LiveView HTML, Static SSG, Flexbox TUI, Canvas2D, Markdown, JSON Scenegraph) to OCaml with zero npm bloat.")
+ (description "Quartz brings React/Svelte ergonomics, Tailwind-style type-safe CSS with WCAG 2.1/APCA contrast math, Express/NestJS-style middleware, pure-OCaml auth, native desktop & mobile targets, and multi-target custom renderers (LiveView HTML, Static SSG, Flexbox TUI, Canvas2D, Markdown, JSON Scenegraph) to OCaml with zero mandatory third-party opam dependencies.")
  (depends
-  (ocaml (>= 4.13.0))
-  (dune (>= 2.9))))
+  (ocaml (>= 4.13.0))))

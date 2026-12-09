@@ -378,7 +378,9 @@ let from_hex_opt (hex : string) : string option =
     in
     loop 0
 
-let hash_password ?(iterations = 10_000) (password : string) : string =
+(* Default 100,000 PBKDF2-HMAC-SHA256 iterations (~80ms native OCaml);
+   pass ~iterations:600_000 for strict OWASP 2024 maximum when latency budget allows. *)
+let hash_password ?(iterations = 100_000) (password : string) : string =
   let iter = max 1 iterations in
   let salt = random_bytes 16 in
   let dk = pbkdf2_sha256 ~password ~salt ~iterations:iter ~dk_len:32 in

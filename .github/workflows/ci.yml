@@ -32,3 +32,43 @@ jobs:
         run: opam exec -- dune build -p quartz @install
       - name: Run full test suite
         run: opam exec -- dune runtest --force
+
+  docker-scratch-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build static FROM scratch container and verify /healthz
+        run: |
+          mkdir -p public
+          cat <<'EOF' > Dockerfile.ci
+          FROM ocaml/opam:alpine-3.20-ocaml-5.2 AS builder
+          WORKDIR /app
+          RUN sudo apk add --no-cache musl-dev
+          COPY dune-project quartz.opam quartz.opam.template ./
+          RUN opam install . --deps-only -y
+          COPY . .
+          RUN OCAMLPARAM="_,ccopt=-static" opam exec -- dune build bin/main.exe --profile=release \
+           && strip _build/default/bin/main.exe \
+           && ! ldd _build/default/bin/main.exe 2>&1 | grep -q '=>'
+
+          FROM scratch
+          WORKDIR /srv
+          COPY --from=builder /app/_build/default/bin/main.exe /srv/quartz
+          COPY --from=builder /app/public /srv/public
+          EXPOSE 8080
+          ENTRYPOINT ["/srv/quartz", "serve", "8080"]
+          EOF
+          docker build -f Dockerfile.ci -t quartz-scratch-smoke .
+          docker images quartz-scratch-smoke --format "Measured FROM scratch image size: {{.Size}}"
+          CID=$(docker run -d -p 18080:8080 quartz-scratch-smoke)
+          trap "docker rm -f $CID >/dev/null 2>&1 || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/healthz | grep -q '"alive"'; then
+              echo "[PASS] FROM scratch container responded 200 OK on /healthz"
+              exit 0
+            fi
+            sleep 0.2
+          done
+          docker logs "$CID" || true
+          echo "[FAIL] FROM scratch container did not answer /healthz"
+          exit 1

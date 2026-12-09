@@ -115,7 +115,7 @@ export function handleFetchJson(reqJson) {
     pathname = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
   }
   const baseHeaders = {
-    'x-powered-by': 'Quartz-OCaml-Edge/4.2',
+    'x-powered-by': 'Quartz-OCaml-Edge/4.4',
     'x-content-type-options': 'nosniff',
     'x-frame-options': 'DENY',
     'referrer-policy': 'strict-origin-when-cross-origin'
@@ -507,15 +507,17 @@ let emit_caddy_https ?(out_dir = ".") ?(domain = "example.com") ?(upstream_port 
 let emit_docker_and_fly ?(out_dir = ".") ?(app_name = "quartz-app") ?(binary_name = "quartz") () =
   let dockerfile =
     Printf.sprintf
-      {|# Multi-stage Alpine/musl static build -> FROM scratch micro-container (~3.8 MB)
+      {|# Multi-stage Alpine/musl TRUE static build -> FROM scratch micro-container
+# Uses OCAMLPARAM="_,ccopt=-static" so the ELF has zero dynamic libc/ld-musl deps.
 FROM ocaml/opam:alpine-3.20-ocaml-5.2 AS builder
 WORKDIR /app
 RUN sudo apk add --no-cache musl-dev
 COPY dune-project *.opam ./
-RUN opam install . --deps-only --with-test -y
+RUN opam install . --deps-only -y
 COPY . .
-RUN opam exec -- dune build bin/main.exe --profile=release \
- && strip _build/default/bin/main.exe
+RUN OCAMLPARAM="_,ccopt=-static" opam exec -- dune build bin/main.exe --profile=release \
+ && strip _build/default/bin/main.exe \
+ && ! ldd _build/default/bin/main.exe 2>&1 | grep -q '=>'
 
 FROM scratch
 WORKDIR /srv
@@ -660,14 +662,54 @@ static class QuartzHost
   let mac_swift =
     Printf.sprintf
       {|import Cocoa
+import Darwin
 import WebKit
+
+func pickFreePort() -> UInt16 {
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else { return 18442 }
+    defer { close(fd) }
+    var addr = sockaddr_in()
+    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = 0
+    addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+    let bound = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+    }
+    guard bound == 0 else { return 18442 }
+    var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+    _ = withUnsafeMutablePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            getsockname(fd, $0, &len)
+        }
+    }
+    return UInt16(bigEndian: addr.sin_port)
+}
 
 class AppDelegate: NSObject, NSApplicationDelegate {
     var window: NSWindow!
     var server: Process?
 
+    func waitForHealth(port: UInt16, attempts: Int = 40, completion: @escaping () -> Void) {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/healthz") else { completion(); return }
+        URLSession.shared.dataTask(with: url) { _, resp, _ in
+            if let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                DispatchQueue.main.async(execute: completion)
+            } else if attempts > 0 {
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.06) {
+                    self.waitForHealth(port: port, attempts: attempts - 1, completion: completion)
+                }
+            } else {
+                DispatchQueue.main.async(execute: completion)
+            }
+        }.resume()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let port = 18442
+        let port = pickFreePort()
         let proc = Process()
         proc.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/%s")
         proc.arguments = ["serve", String(port)]
@@ -688,7 +730,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         window.contentView = webView
         window.makeKeyAndOrderFront(nil)
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+        waitForHealth(port: port) {
             if let url = URL(string: "http://127.0.0.1:\(port)/") {
                 webView.load(URLRequest(url: url))
             }
@@ -1024,7 +1066,7 @@ let counter = use_signal 1
 
 let home _ =
   div ~style:Style.[ p 32; max_w 960; mx_auto; flex_col; gap 20 ] [
-    badge ~variant:Primary "QUARTZ v4.0 SAAS STARTER";
+    badge ~variant:Primary ("QUARTZ " ^ Version.tag ^ " SAAS STARTER");
     h1 ~style:Style.[ text_3xl; bold ] [ text "Ship OCaml Web Apps Everywhere" ];
     div ~style:Style.[ flex_row; gap 12; items_center ] [
       btn ~on_click:(fun () -> Signal.update counter (fun n -> n + 1)) "+1 Increment";

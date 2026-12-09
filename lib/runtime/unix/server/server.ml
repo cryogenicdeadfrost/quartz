@@ -250,10 +250,29 @@ let handle_sse_stream ?(topic = "telemetry") fd =
         done
       with _ -> ())
 
+let serve_embedded_asset (embedded : (string * string) list) (req : Middleware.req) : Middleware.res option =
+  if (req.meth <> "GET" && req.meth <> "HEAD") || embedded = [] then None
+  else
+    let normalized =
+      if String.length req.path > 0 && req.path.[0] = '/' then req.path else "/" ^ req.path
+    in
+    match List.assoc_opt normalized embedded with
+    | None -> None
+    | Some body ->
+      let ct = Http.mime_of_path normalized in
+      let cc =
+        if String.length normalized >= 8 && String.sub normalized 0 8 = "/assets/" then
+          "public, max-age=31536000, immutable"
+        else "public, max-age=3600"
+      in
+      let out_body = if req.meth = "HEAD" then "" else body in
+      Some (Middleware.ok ~content_type:ct ~headers:[ ("Cache-Control", cc) ] out_body)
+
 let run_browser
     ?(port = 8080)
     ?(title = "Quartz Studio Server")
     ?(public_dir = "public")
+    ?(embedded_assets = [])
     ?(workers = 8)
     ?routes
     ?(redirects = [])
@@ -316,7 +335,7 @@ let run_browser
       Middleware.html
         (Debug_registry.render_inspector_html
            ~title
-           ~engine:"quartz-v4.2"
+           ~engine:Version.engine_id
            ~uptime_s:(Unix.gettimeofday () -. started_at)
            ~requests_handled:!total_requests
            ~routes:effective_routes
@@ -329,7 +348,7 @@ let run_browser
         (Json.to_pretty_string
            (Json.obj
               [
-                ("engine", Json.string "quartz-v4");
+                ("engine", Json.string Version.engine_id);
                 ("uptimeSec", Json.float (Unix.gettimeofday () -. started_at));
                 ("requestsHandled", Json.int !total_requests);
                 ("registeredRoutes", Json.int (List.length effective_routes));
@@ -377,9 +396,10 @@ let run_browser
   Unix.setsockopt sock Unix.SO_REUSEADDR true;
   Unix.bind sock (Unix.ADDR_INET (Unix.inet_addr_any, port));
   Unix.listen sock 128;
-  Printf.printf "\n  QUARTZ v4.0 MULTI-THREADED HTTP/1.1 + WS + SSE + LIVEVIEW SERVER\n";
+  Printf.printf "\n  QUARTZ %s MULTI-THREADED HTTP/1.1 + WS + SSE + LIVEVIEW SERVER\n" Version.tag;
   Printf.printf "  -> Local:   http://localhost:%d/\n" port;
-  Printf.printf "  -> Workers: %d OS threads | Keep-Alive | Per-Visitor Signed Cookies\n\n%!" workers;
+  Printf.printf "  -> Workers: %d OS threads | CSPRNG: %s | Keep-Alive\n\n%!"
+    workers (Unix_adapters.csprng_backend ());
   let accepted = ref 0 in
   let keep_accepting () =
     match max_requests with None -> true | Some m -> !accepted < m
@@ -455,6 +475,9 @@ let run_browser
                   }
                 in
                 let resp =
+                  match serve_embedded_asset embedded_assets req with
+                  | Some emb_res -> emb_res
+                  | None ->
                   match serve_public_file ~public_dir req with
                   | Some static_res -> static_res
                   | None ->

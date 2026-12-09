@@ -26,12 +26,28 @@ let setup_backend () =
   use_middleware (Middleware.rate_cop ~max_burst:120.0 ~refill_per_sec:30.0 ());
 
   api_get "/api/health" (fun _params ->
-    {|{"status":"ok","engine":"quartz-v4","subsystems":["core","browser","edge","mirage","vercel","unix"]}|});
+    Json.to_string
+      (Json.obj
+         [
+           ("status", Json.string "ok");
+           ("engine", Json.string Version.engine_id);
+           ("csprng", Json.string (Unix_adapters.csprng_backend ()));
+           ("subsystems", Json.array (List.map Json.string [ "core"; "browser"; "edge"; "mirage"; "vercel"; "unix" ]));
+         ]));
   api_get "/api/metrics" (fun _params ->
     let isr_st = Isr.get_stats () in
-    Printf.sprintf
-      {|{"rps":194800,"p99_us":380,"isr_hits":%d,"isr_misses":%d}|}
-      isr_st.hits isr_st.misses);
+    let gc = Gc.quick_stat () in
+    let live_kb = gc.Gc.live_words * (Sys.word_size / 8) / 1024 in
+    Json.to_string
+      (Json.obj
+         [
+           ("engine", Json.string Version.engine_id);
+           ("heap_live_kb", Json.int live_kb);
+           ("minor_collections", Json.int gc.Gc.minor_collections);
+           ("major_collections", Json.int gc.Gc.major_collections);
+           ("isr_hits", Json.int isr_st.hits);
+           ("isr_misses", Json.int isr_st.misses);
+         ]));
   api_post "/api/deploy" (fun form_params ->
     ignore (publish_event ~topic:"deploy" "New microservice provisioned via REST API");
     Printf.sprintf {|{"deployed":true,"fields":%d}|} (List.length form_params))
@@ -117,7 +133,7 @@ let app_shell child_view =
     ~style:Style.[ h_screen; bg Palette.slate_950; color Palette.slate_100 ]
     [
       navbar
-        ~brand:"Quartz v4.2"
+        ~brand:("Quartz " ^ Version.tag)
         ~right:
           (div ~style:Style.[ flex_row; items_center; gap 10 ] [
              avatar ~initials:"AB" ~online:true ();
@@ -190,7 +206,7 @@ let overview_page _ =
                     contrast_badge ~bg_color:Palette.sky_400 "4 CUSTOM RENDERERS";
                   ];
                   h1 ~style:Style.[ text_4xl; bold; m 0; color Palette.white ]
-                    [ text "Quartz v4.2 Reactive Platform & Universal Runtime" ];
+                    [ text ("Quartz " ^ Version.tag ^ " Reactive Platform & Universal Runtime") ];
                   p ~style:Style.[ text_base; color Palette.slate_300; m 0 ]
                     [ text "One OCaml core targeting Native Unix, MirageOS Unikernels, Vercel, Cloudflare Workers, Scene3d WebGPU/WebGL2 & Headless WAI-ARIA UI." ];
                 ];
@@ -246,10 +262,12 @@ let overview_page _ =
               ~delta:(Printf.sprintf "%d Worker Shards" !~replicas)
               ());
           rx (fun () ->
+            let gc = Gc.quick_stat () in
+            let heap_kb = gc.Gc.live_words * (Sys.word_size / 8) / 1024 in
             stat_card
-              ~label:"P99 Wire Latency"
-              ~value:(if !~turbo_cache then "380 us" else "920 us")
-              ~delta:(if !~turbo_cache then "Turbo Cache ON" else "Standard I/O")
+              ~label:"OCaml Live Heap"
+              ~value:(Printf.sprintf "%d kB" heap_kb)
+              ~delta:(Printf.sprintf "CSPRNG: %s" (Unix_adapters.csprng_backend ()))
               ());
           rx (fun () ->
             stat_card
@@ -778,13 +796,14 @@ let read_whole_file path =
   buf
 
 let print_usage () =
-  print_endline
-    {|Quartz v4.4 CLI -- One OCaml Core, Many Targets
+  Printf.printf
+    {|Quartz %s CLI -- One OCaml Core, Many Targets
 
 Usage:
-  quartz dev [port] [--hmr]            Start LiveView HTTP/1.1 + WS + SSE dev server
+  quartz dev [port] [--hmr|--watch]    Start LiveView server (--watch supervises & restarts on edits)
   quartz serve [port]                  Start HTTP server (default port 8080)
   quartz desktop [port]                Launch native OS desktop window (Windows/macOS/Linux)
+  quartz desktop --bundle [src] [out]  Pack static dir into OCaml module for single-.exe desktop apps
   quartz check                         Run 6-stage Doctor (Routes, Links, WCAG + APCA, A11y)
   quartz build                         Emit static HTML, CSS, hashed JS runtime, sitemap & llms.txt
   quartz deploy <target> [out_dir]     Generate deployment artifacts:
@@ -796,8 +815,10 @@ Usage:
   quartz templates                     List all available starter templates
   quartz create <template> <dir>       Scaffold a new Quartz project (minimal, fullstack-saas,
                                          static-blog, realtime-collab, webgl-3d, js-hybrid)
-  quartz new <saas|docs|api> <dir>     Scaffold a new Quartz v4 starter application
-  quartz tui | markdown | canvas | json Render `/` via alternate backend|}
+  quartz new <saas|docs|api> <dir>     Scaffold a new Quartz starter application
+  quartz tui | markdown | canvas | json Render `/` via alternate backend
+|}
+    Version.tag
 
 let () =
   setup_backend ();
@@ -805,27 +826,40 @@ let () =
   match args with
   | _ :: ("--help" | "-h" | "help") :: _ ->
     print_usage ()
+  | _ :: "desktop" :: "--bundle" :: src_dir :: out_ml :: _ ->
+    let count, bytes = Desktop.bundle_embedded_assets ~src_dir ~out_ml () in
+    Printf.printf "[OK] Bundled %d asset(s) (%.2f kB) -> %s\n" count (float_of_int bytes /. 1024.0) out_ml
+  | _ :: "desktop" :: "--bundle" :: rest ->
+    let src_dir = match rest with d :: _ -> d | [] -> "public" in
+    let out_ml = "embedded_assets.ml" in
+    let count, bytes = Desktop.bundle_embedded_assets ~src_dir ~out_ml () in
+    Printf.printf "[OK] Bundled %d asset(s) (%.2f kB) -> %s\n" count (float_of_int bytes /. 1024.0) out_ml
   | _ :: "desktop" :: port_s :: _ ->
     let port = Option.value ~default:0 (int_of_string_opt port_s) in
-    run_desktop ~port ~title:"Quartz v4.4 Desktop" ~routes:app_routes studio_app
+    run_desktop ~port ~title:("Quartz " ^ Version.tag ^ " Desktop") ~routes:app_routes studio_app
   | _ :: "desktop" :: _ ->
-    run_desktop ~title:"Quartz v4.4 Desktop" ~routes:app_routes studio_app
+    run_desktop ~title:("Quartz " ^ Version.tag ^ " Desktop") ~routes:app_routes studio_app
+  | _ :: "dev" :: port_s :: "--watch" :: _ ->
+    let port = Option.value ~default:8080 (int_of_string_opt port_s) in
+    Vite.run_dev_supervisor ~exec_argv:[| Sys.argv.(0); "serve"; string_of_int port |] ()
+  | _ :: "dev" :: "--watch" :: _ ->
+    Vite.run_dev_supervisor ~exec_argv:[| Sys.argv.(0); "serve"; "8080" |] ()
   | _ :: "dev" :: port_s :: "--hmr" :: _ ->
     let port = Option.value ~default:8080 (int_of_string_opt port_s) in
     let _stop_hmr = Vite.start_hmr_watcher () in
-    run_browser ~port ~title:"Quartz v4.2 Studio (HMR)" ~routes:app_routes studio_app
+    run_browser ~port ~title:("Quartz " ^ Version.tag ^ " Studio (HMR)") ~routes:app_routes studio_app
   | _ :: "dev" :: "--hmr" :: _ ->
     let _stop_hmr = Vite.start_hmr_watcher () in
-    run_browser ~port:8080 ~title:"Quartz v4.2 Studio (HMR)" ~routes:app_routes studio_app
+    run_browser ~port:8080 ~title:("Quartz " ^ Version.tag ^ " Studio (HMR)") ~routes:app_routes studio_app
   | _ :: ("dev" | "serve") :: port_s :: _ ->
     let port = Option.value ~default:8080 (int_of_string_opt port_s) in
-    run_browser ~port ~title:"Quartz v4.2 Studio" ~routes:app_routes studio_app
+    run_browser ~port ~title:("Quartz " ^ Version.tag ^ " Studio") ~routes:app_routes studio_app
   | _ :: ("dev" | "serve") :: _ ->
-    run_browser ~port:8080 ~title:"Quartz v4.2 Studio" ~routes:app_routes studio_app
+    run_browser ~port:8080 ~title:("Quartz " ^ Version.tag ^ " Studio") ~routes:app_routes studio_app
   | _ :: "check" :: _ ->
     run_vite_check ~port:8080 ~routes:app_routes ~sample_paths studio_app
   | _ :: "build" :: _ ->
-    run_vite_build ~out_dir:"dist_site" ~title:"Quartz v4.2 Studio" static_export_specs
+    run_vite_build ~out_dir:"dist_site" ~title:("Quartz " ^ Version.tag ^ " Studio") static_export_specs
   | _ :: "deploy" :: target :: rest ->
     let out_dir = match rest with d :: _ -> d | [] -> "deploy_out" in
     (match String.lowercase_ascii target with
@@ -932,7 +966,7 @@ let () =
   | _ ->
     (* Default showcase pipeline: run 5-stage Doctor, build static bundle + SEO assets, and render TUI *)
     run_vite_check ~port:8080 ~routes:app_routes ~sample_paths studio_app;
-    run_vite_build ~out_dir:"dist_site" ~title:"Quartz v4.0 Studio" static_export_specs;
+    run_vite_build ~out_dir:"dist_site" ~title:("Quartz " ^ Version.tag ^ " Studio") static_export_specs;
     Printf.printf "  >>> [TUI Renderer] Rendering `/` via Flexbox Terminal Canvas <<<\n";
     Router.navigate "/";
     run_terminal ~width:80 ~height:20 studio_app

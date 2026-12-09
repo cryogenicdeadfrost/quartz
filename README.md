@@ -5,7 +5,7 @@ Quartz is a full-stack web framework for OCaml (`>= 4.13` and `5.x`). It lets yo
 **Live Docs & Interactive Sandbox:** https://cryogenicdeadfrost.github.io/quartz-pages/
 
 ```bash
-opam pin add quartz git+https://github.com/cryogenicdeadfrost/quartz.git#v4.4.0 -y
+opam pin add quartz git+https://github.com/cryogenicdeadfrost/quartz.git#v4.4.1 -y
 ```
 
 ---
@@ -182,17 +182,16 @@ let () =
    opam exec -- dune exec quartz -- gen-plug stripe stripe.d.ts > stripe_plug.ml
    ```
 
-### Desktop Apps, Mobile PWAs, Pure-OCaml Auth & ~3.8 MB Containers (`v4.4.0`)
+### Desktop Apps, Mobile PWAs, Pure-OCaml Auth & Static `FROM scratch` Containers (`v4.4.1`)
 
-Nowww!!! One OCaml codebase now ships across browsers, desktop windows, phones, and tiny micro-containers with zero Electron or Node runtime overhead:
+Nowww!!! One OCaml codebase now ships across browsers, desktop windows, phones, and static micro-containers with zero Electron or Node runtime overhead:
 
-- **Native Desktop Launcher (`Quartz.Desktop` / `quartz desktop`):** Boots your ~3 MB OCaml binary on an ephemeral `127.0.0.1` port guarded by a per-launch cryptographic token (`HttpOnly; SameSite=Strict`), polls TCP readiness cleanly, and opens an isolated `--user-data-dir` native app window across Windows, macOS, and Linux — closing the window exits the local server cleanly.
-
-- **Desktop & Mobile Packaging (`quartz deploy desktop` / `mobile`):** Emits native Windows WebView2 (`.csproj` + `.cs`), macOS `WKWebView` Swift, and Tauri v2 sidecar hosts, plus offline mobile PWAs (`manifest.webmanifest`, `sw.js`, `mobile-safe-area.css`, `Dom.mobile_head_tags`) and Capacitor 6 Android/iOS bundles.
-
-- **Pure-OCaml Auth (`Quartz.Auth`):** Zero-Unix PBKDF2-HMAC-SHA256 password hashing/verification, RFC 7519 HS256 JWT (`sign_jwt` / `verify_jwt`), RFC 7636 OAuth2 PKCE (`S256`), `set_auth_cookie` / `clear_auth_cookie`, and `Auth.require_jwt` middleware.
-
-- **Zero-Fat Containers & TinyVMs:** Multi-stage Alpine/musl builds strip down to a `~3.1 MB` static executable in `FROM scratch` (`~3.8 MB` total image) or compile directly into a `~6 MB` MirageOS 4 Solo5 unikernel via `Mirage_adapter.Make`.
+- **Native OS CSPRNG (`quartz.unix`):** Zero-dependency C bridge calling `BCryptGenRandom` on Windows, `arc4random_buf` on macOS/BSD, and `getrandom(2)` on Linux — backing every session ID, JWT secret, CSRF token, and PKCE verifier.
+- **Native Desktop Launcher & Single-`.exe` Bundler (`Quartz.Desktop` / `quartz desktop --bundle`):** Locates Edge/Chrome/Brave by OS install paths (not assuming `PATH`), binds an ephemeral `127.0.0.1` port guarded by a per-launch CSPRNG token, polls TCP readiness, and launches an isolated `--user-data-dir` window that exits the server on close. Pack `public/` into an embedded OCaml module via `quartz desktop --bundle` for true single-`.exe` apps.
+- **Process-Supervising Live Reload (`quartz dev --watch`):** Watches `lib/`, `bin/`, and `public/`, rebuilds via `dune build`, cleanly restarts the child server process on `.ml`/`.mli` edits, and triggers instant browser reloads on static asset edits.
+- **Desktop & Mobile Packaging (`quartz deploy desktop` / `mobile`):** Emits verified Windows WebView2 (`.csproj` + `.cs`), macOS `WKWebView` Swift (dynamic free port + `/healthz` poll), and Tauri v2 hosts, plus offline mobile PWAs and Capacitor 6 Android/iOS bundles.
+- **Pure-OCaml Auth (`Quartz.Auth`):** Zero-Unix PBKDF2-HMAC-SHA256 passwords (100k default iterations), RFC 7519 HS256 JWT (`exp`/`nbf`/`iss`/`aud`), RFC 7636 OAuth2 PKCE (`S256`), `set_auth_cookie`/`clear_auth_cookie`, and `Auth.require_jwt`.
+- **Verified Static `FROM scratch` Containers & Real MirageOS TCP Unikernels:** `quartz deploy docker` links statically via `OCAMLPARAM="_,ccopt=-static"` on Alpine/musl (verified with `ldd` and booted in CI against `/healthz`), while `quartz deploy mirage` emits a complete MirageOS 4 TCP accept loop (`Stack.TCP.listen` -> `Mirage_adapter.handle_raw_http`) with crunched `Mirage_kv.RO` assets.
 
 ```ocaml
 open Quartz
@@ -221,11 +220,13 @@ let () =
 Generate production configs, desktop/mobile wrappers, and standalone Edge/Serverless bundles (`quartz_edge.bc.js`) with `quartz deploy <target> [out_dir]`:
 
 ```bash
+opam exec -- dune exec quartz -- dev 8080 --watch        # Process-supervising live reload (rebuilds + restarts)
 opam exec -- dune exec quartz -- desktop                 # Instant zero-Electron native desktop window
+opam exec -- dune exec quartz -- desktop --bundle        # Pack public/ into embedded_assets.ml for single-.exe apps
 opam exec -- dune exec quartz -- deploy desktop ./desk   # Windows WebView2 (.csproj/.cs) + macOS WKWebView + Tauri v2
 opam exec -- dune exec quartz -- deploy mobile ./mobile  # Offline Mobile PWA + Capacitor 6 (Android / iOS)
-opam exec -- dune exec quartz -- deploy docker .         # Multi-stage static musl -> FROM scratch (~3.8 MB) + fly.toml
-opam exec -- dune exec quartz -- deploy mirage ./mirage  # MirageOS 4 Solo5 Unikernel (config.ml + unikernel.ml)
+opam exec -- dune exec quartz -- deploy docker .         # True static musl -> FROM scratch container + fly.toml
+opam exec -- dune exec quartz -- deploy mirage ./mirage  # MirageOS 4 Solo5 Unikernel (real TCP loop + crunch KV_RO)
 opam exec -- dune exec quartz -- deploy pages .          # GitHub Pages (.github/workflows/pages.yml)
 opam exec -- dune exec quartz -- deploy ci .             # GitHub Actions CI (.github/workflows/ci.yml)
 opam exec -- dune exec quartz -- deploy caddy .          # Caddyfile for automatic HTTP/2, HTTP/3 & Let's Encrypt TLS

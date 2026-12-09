@@ -121,7 +121,7 @@ let site_shell (content : Dom.node) : Dom.node =
             color Palette.slate_400;
           ]
         [
-          span [ text "Powered by Quartz v4.2 — Pure OCaml SSR, Signals, SQL & WebGPU" ];
+          span [ text ("Powered by Quartz " ^ Version.tag ^ " — Pure OCaml SSR, Signals, SQL & WebGPU") ];
           span [ text "WCAG 2.1 AA + APCA Verified | Ready for GitHub Pages, Docker & Edge" ];
         ];
     ]

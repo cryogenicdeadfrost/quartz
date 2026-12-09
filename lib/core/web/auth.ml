@@ -3,13 +3,16 @@
    Desktop WebView hosts, and MirageOS unikernels.
    Provides:
    - PBKDF2-HMAC-SHA256 password hashing & constant-time verification
-   - RFC 7519 HS256 JWT signing, verification, and expiration checking
+   - RFC 7519 HS256 JWT signing, verification, and strict exp/nbf/iss/aud checks
    - RFC 7636 OAuth2 PKCE (S256) verifier/challenge & authorize URL builder
-   - Drop-in `require_jwt` middleware supporting Bearer tokens & HttpOnly cookies *)
+   - HttpOnly JWT cookie helpers & drop-in `require_jwt` middleware *)
 
 type jwt_claims = {
   sub : string;
+  iss : string option;
+  aud : string option;
   iat : int option;
+  nbf : int option;
   exp : int option;
   extra : (string * Json.t) list;
 }
@@ -23,13 +26,25 @@ type pkce_pair = {
 let hash_password = Crypto_util.hash_password
 let verify_password = Crypto_util.verify_password
 
-let sign_jwt ~(secret : string) ~(sub : string) ?iat ?exp ?(extra = []) () : string =
+let sign_jwt
+    ~(secret : string)
+    ~(sub : string)
+    ?iss
+    ?aud
+    ?iat
+    ?nbf
+    ?exp
+    ?(extra = [])
+    () : string =
   let header_json =
     Json.to_string
       (Json.obj [ ("alg", Json.string "HS256"); ("typ", Json.string "JWT") ])
   in
   let fields = ref (("sub", Json.string sub) :: extra) in
+  (match iss with Some v -> fields := ("iss", Json.string v) :: !fields | None -> ());
+  (match aud with Some v -> fields := ("aud", Json.string v) :: !fields | None -> ());
   (match iat with Some v -> fields := ("iat", Json.int v) :: !fields | None -> ());
+  (match nbf with Some v -> fields := ("nbf", Json.int v) :: !fields | None -> ());
   (match exp with Some v -> fields := ("exp", Json.int v) :: !fields | None -> ());
   let payload_json = Json.to_string (Json.obj (List.rev !fields)) in
   let h_b64 = Crypto_util.base64url_encode header_json in
@@ -44,7 +59,16 @@ let int_of_json_opt = function
   | Json.Float f -> Some (int_of_float f)
   | _ -> None
 
-let verify_jwt ~(secret : string) ?now_s (token : string) : (jwt_claims, string) result =
+let string_of_json_opt = function
+  | Json.String s -> Some s
+  | _ -> None
+
+let verify_jwt
+    ~(secret : string)
+    ?now_s
+    ?expected_iss
+    ?expected_aud
+    (token : string) : (jwt_claims, string) result =
   match String.split_on_char '.' token with
   | [ h_b64; p_b64; s_b64 ] ->
     let signing_input = h_b64 ^ "." ^ p_b64 in
@@ -70,20 +94,40 @@ let verify_jwt ~(secret : string) ?now_s (token : string) : (jwt_claims, string)
                | Some (Json.String s) -> s
                | _ -> ""
              in
+             let iss = Option.bind (List.assoc_opt "iss" p_kvs) string_of_json_opt in
+             let aud = Option.bind (List.assoc_opt "aud" p_kvs) string_of_json_opt in
              let iat = Option.bind (List.assoc_opt "iat" p_kvs) int_of_json_opt in
+             let nbf = Option.bind (List.assoc_opt "nbf" p_kvs) int_of_json_opt in
              let exp = Option.bind (List.assoc_opt "exp" p_kvs) int_of_json_opt in
              let expired =
                match now_s, exp with
                | Some now, Some e -> now >= e
                | _ -> false
              in
+             let not_yet_valid =
+               match now_s, nbf with
+               | Some now, Some nb -> now < nb
+               | _ -> false
+             in
+             let iss_mismatch =
+               match expected_iss with
+               | Some want -> iss <> Some want
+               | None -> false
+             in
+             let aud_mismatch =
+               match expected_aud with
+               | Some want -> aud <> Some want
+               | None -> false
+             in
              if expired then Error "JWT token expired"
+             else if not_yet_valid then Error "JWT token not yet valid (nbf)"
+             else if iss_mismatch then Error "JWT issuer mismatch (iss)"
+             else if aud_mismatch then Error "JWT audience mismatch (aud)"
              else if sub = "" then Error "JWT missing subject claim"
              else
-               let extra =
-                 List.filter (fun (k, _) -> k <> "sub" && k <> "iat" && k <> "exp") p_kvs
-               in
-               Ok { sub; iat; exp; extra })
+               let reserved = [ "sub"; "iss"; "aud"; "iat"; "nbf"; "exp" ] in
+               let extra = List.filter (fun (k, _) -> not (List.mem k reserved)) p_kvs in
+               Ok { sub; iss; aud; iat; nbf; exp; extra })
          | _ -> Error "Malformed JWT JSON payload")
       | _ -> Error "Malformed JWT base64url encoding")
   | _ -> Error "Malformed JWT structure"
@@ -160,13 +204,19 @@ let clear_auth_cookie
   let header_val = Cookie.format_set_cookie ~opts ~name:cookie_name ~value:"" () in
   Middleware.add_header "Set-Cookie" header_val res
 
-let require_jwt ~(secret : string) ?(cookie_name = "quartz_jwt") ?now_fn () : Middleware.t =
+let require_jwt
+    ~(secret : string)
+    ?(cookie_name = "quartz_jwt")
+    ?expected_iss
+    ?expected_aud
+    ?now_fn
+    () : Middleware.t =
   fun next req ->
     match extract_token_from_req ~cookie_name req with
     | None -> Middleware.unauthorized "Missing bearer token or session cookie"
     | Some tok ->
       let now_s = Option.map (fun f -> f ()) now_fn in
-      match verify_jwt ~secret ?now_s tok with
+      match verify_jwt ~secret ?now_s ?expected_iss ?expected_aud tok with
       | Error msg -> Middleware.unauthorized msg
       | Ok claims ->
         let req' = { req with headers = ("x-quartz-sub", claims.sub) :: req.headers } in

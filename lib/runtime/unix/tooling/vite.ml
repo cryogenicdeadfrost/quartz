@@ -130,7 +130,7 @@ let run_vite_build
            || (String.length entry > 7 && String.sub entry 0 7 = "styles.") then
           (try Sys.remove (Filename.concat assets_dir entry) with _ -> ()))
       (Sys.readdir assets_dir);
-  Printf.printf "\n  [quartz v4.3] building static production bundle + hashed runtime for %s...\n" title;
+  Printf.printf "\n  [quartz %s] building static production bundle + hashed runtime for %s...\n" Version.tag title;
 
   let raw_runtime_js = Quartz_browser.Browser_runtime.client_runtime_js in
   let runtime_js = if minify then minify_js raw_runtime_js else raw_runtime_js in
@@ -214,7 +214,7 @@ let run_vite_build
     (Json.to_pretty_string
        (Json.obj
           [
-            ("engine", Json.string "quartz-v4.3");
+            ("engine", Json.string Version.engine_id);
             ("runtimeAsset", Json.string rt_rel);
             ("baseCssAsset", Json.string base_css_rel);
             ("assetMap", Asset_manifest.to_json asset_manifest);
@@ -283,7 +283,7 @@ let run_vite_check
     ~(sample_paths : string list)
     (app : unit -> Dom.node) =
   let t0 = Unix.gettimeofday () in
-  Printf.printf "\n  QUARTZ v4.0 DOCTOR, WCAG/APCA AUDITOR & STATIC ANALYZER\n";
+  Printf.printf "\n  QUARTZ %s DOCTOR, WCAG/APCA AUDITOR & STATIC ANALYZER\n" Version.tag;
   Printf.printf "  ====================================================================\n";
 
   (* 1. Route & Internal Link Verification *)
@@ -450,3 +450,81 @@ let start_hmr_watcher ?(dirs = [ "lib"; "bin"; "public" ]) ?(poll_sec = 0.15) ()
       ()
   in
   (fun () -> stop := true)
+
+(* Real Process-Supervising Dev Server: rebuilds on .ml/.mli edits, restarts the
+   managed server child process cleanly, and triggers browser reload once live. *)
+module Dev_supervisor = struct
+  type child = {
+    mutable pid : int option;
+    argv : string array;
+  }
+
+  let spawn ~(argv : string array) : child =
+    let pid = Unix.create_process argv.(0) argv Unix.stdin Unix.stdout Unix.stderr in
+    { pid = Some pid; argv }
+
+  let stop (c : child) : unit =
+    match c.pid with
+    | None -> ()
+    | Some pid ->
+      c.pid <- None;
+      (try Unix.kill pid Sys.sigterm with _ -> ());
+      let rec wait_loop attempts =
+        match Unix.waitpid [ Unix.WNOHANG ] pid with
+        | 0, _ when attempts > 0 ->
+          Unix.sleepf 0.04;
+          wait_loop (attempts - 1)
+        | 0, _ ->
+          (try Unix.kill pid Sys.sigkill with _ -> ());
+          (try ignore (Unix.waitpid [] pid) with _ -> ())
+        | _ -> ()
+      in
+      (try wait_loop 15 with _ -> ())
+
+  let restart (c : child) : int =
+    stop c;
+    let pid = Unix.create_process c.argv.(0) c.argv Unix.stdin Unix.stdout Unix.stderr in
+    c.pid <- Some pid;
+    pid
+end
+
+let run_dev_supervisor
+    ?(dirs = [ "lib"; "bin"; "public" ])
+    ?(poll_sec = 0.2)
+    ?(build_cmd = "dune build")
+    ~(exec_argv : string array)
+    () : unit =
+  let exts = [ ".ml"; ".mli"; ".css"; ".js"; ".svg" ] in
+  let baseline = ref (collect_mtimes ~exts dirs) in
+  let running = ref true in
+  let child = Dev_supervisor.spawn ~argv:exec_argv in
+  let shutdown _ = running := false in
+  (try Sys.set_signal Sys.sigint (Sys.Signal_handle shutdown) with _ -> ());
+  (try Sys.set_signal Sys.sigterm (Sys.Signal_handle shutdown) with _ -> ());
+  Printf.printf "  [quartz dev] supervising %s (watching %s)\n%!"
+    exec_argv.(0) (String.concat ", " dirs);
+  Fun.protect
+    ~finally:(fun () -> Dev_supervisor.stop child)
+    (fun () ->
+      while !running do
+        Unix.sleepf poll_sec;
+        let cur = collect_mtimes ~exts dirs in
+        match diff_mtimes ~prev:!baseline ~cur with
+        | Unchanged -> ()
+        | Assets_only ->
+          baseline := cur;
+          let n = Websocket.Rooms.broadcast ~room:"__hmr" "hmr_reload" in
+          ignore (Pubsub.publish ~topic:"__hmr" "hmr_reload");
+          Printf.printf "  [quartz dev] static asset changed -> reloaded %d client(s)\n%!" n
+        | Code_changed ->
+          baseline := cur;
+          Printf.printf "  [quartz dev] OCaml source changed -> running `%s`...\n%!" build_cmd;
+          let rc = Sys.command build_cmd in
+          if rc = 0 then (
+            let new_pid = Dev_supervisor.restart child in
+            ignore (Websocket.Rooms.broadcast ~room:"__hmr" "hmr_reload");
+            ignore (Pubsub.publish ~topic:"__hmr" "hmr_reload");
+            Printf.printf "  [quartz dev] restarted server (pid %d) with fresh build\n%!" new_pid
+          ) else
+            Printf.eprintf "  [quartz dev] build failed (exit %d); keeping previous server alive\n%!" rc
+      done)

@@ -1,1 +1,9 @@
+depopts: [
+  "lwt"
+  "logs"
+  "yojson"
+  "uutf"
+  "uucp"
+  "re"
+]
 x-maintenance-intent: ["(latest)"]
