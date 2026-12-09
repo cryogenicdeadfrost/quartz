@@ -39,16 +39,17 @@ jobs:
         shell: bash
         run: |
           opam install . -y
+          eval "$(opam env)"
           for t in minimal fullstack-saas static-blog realtime-collab webgl-3d js-hybrid; do
             rm -rf "/tmp/q_create_$t"
-            opam exec -- quartz create "$t" "/tmp/q_create_$t"
-            (cd "/tmp/q_create_$t" && opam exec -- dune build @all)
+            quartz create "$t" "/tmp/q_create_$t"
+            (cd "/tmp/q_create_$t" && dune build @all)
             rm -rf "/tmp/q_create_$t"
           done
           for t in saas docs api; do
             rm -rf "/tmp/q_new_$t"
-            opam exec -- quartz new "$t" "/tmp/q_new_$t"
-            (cd "/tmp/q_new_$t" && opam exec -- dune build @all)
+            quartz new "$t" "/tmp/q_new_$t"
+            (cd "/tmp/q_new_$t" && dune build @all)
             rm -rf "/tmp/q_new_$t"
           done
 
