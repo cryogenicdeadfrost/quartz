@@ -516,18 +516,19 @@ COPY dune-project *.opam ./
 RUN opam install . --deps-only -y
 COPY . .
 RUN OCAMLPARAM="_,ccopt=-static" opam exec -- dune build bin/main.exe --profile=release \
- && strip _build/default/bin/main.exe \
- && ! ldd _build/default/bin/main.exe 2>&1 | grep -q '=>'
+ && install -m 755 _build/default/bin/main.exe /tmp/%s \
+ && strip /tmp/%s \
+ && ! ldd /tmp/%s 2>&1 | grep -q '=>'
 
 FROM scratch
 WORKDIR /srv
-COPY --from=builder /app/_build/default/bin/main.exe /srv/%s
+COPY --from=builder /tmp/%s /srv/%s
 COPY --from=builder /app/public /srv/public
 EXPOSE 8080
 ENV PORT=8080
 ENTRYPOINT ["/srv/%s", "serve", "8080"]
 |}
-      binary_name binary_name
+      binary_name binary_name binary_name binary_name binary_name binary_name
   in
   let fly_toml =
     Printf.sprintf

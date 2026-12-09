@@ -48,12 +48,15 @@ jobs:
           RUN opam install . --deps-only -y
           COPY . .
           RUN OCAMLPARAM="_,ccopt=-static" opam exec -- dune build bin/main.exe --profile=release \
-           && strip _build/default/bin/main.exe \
-           && ! ldd _build/default/bin/main.exe 2>&1 | grep -q '=>'
+           && install -m 755 _build/default/bin/main.exe /tmp/quartz \
+           && strip /tmp/quartz \
+           && ls -lh /tmp/quartz \
+           && (ldd /tmp/quartz 2>&1 || true) \
+           && ! ldd /tmp/quartz 2>&1 | grep -q '=>'
 
           FROM scratch
           WORKDIR /srv
-          COPY --from=builder /app/_build/default/bin/main.exe /srv/quartz
+          COPY --from=builder /tmp/quartz /srv/quartz
           COPY --from=builder /app/public /srv/public
           EXPOSE 8080
           ENTRYPOINT ["/srv/quartz", "serve", "8080"]
@@ -65,6 +68,8 @@ jobs:
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:18080/healthz | grep -q '"alive"'; then
               echo "[PASS] FROM scratch container responded 200 OK on /healthz"
+              curl -fsS http://127.0.0.1:18080/api/health
+              echo ""
               exit 0
             fi
             sleep 0.2
