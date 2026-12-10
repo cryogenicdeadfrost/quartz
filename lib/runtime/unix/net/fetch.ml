@@ -149,7 +149,11 @@ let request_https_curl ~url ~meth ~headers ~body ~timeout_s =
      with End_of_file -> ());
     ignore (Unix.close_process_in ic);
     let raw = Buffer.contents buf in
-    let normalized = String.concat "\r\n" (String.split_on_char '\n' raw) in
+    let strip_cr l =
+      let n = String.length l in
+      if n > 0 && l.[n - 1] = '\r' then String.sub l 0 (n - 1) else l
+    in
+    let normalized = String.concat "\r\n" (List.map strip_cr (String.split_on_char '\n' raw)) in
     parse_http_response normalized
   with exn -> Error ("Fetch HTTPS error: " ^ Printexc.to_string exn)
 

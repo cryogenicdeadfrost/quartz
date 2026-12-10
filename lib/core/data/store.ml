@@ -151,16 +151,20 @@ module Wal_store (C : Io.CLOCK) = struct
       t.kv;
     List.sort (fun (a, _) (b, _) -> String.compare a b) !acc
 
+  let append_log_on t ~topic entry =
+    let op = Op_log (topic, entry) in
+    apply_op t (C.now_s ()) op;
+    t.wal <- op :: t.wal
+
+  let read_log_on t ~topic =
+    Option.value ~default:[] (Hashtbl.find_opt t.logs topic)
+
   let get key = get_on global_default key
   let set ?ttl_s key v = set_on global_default ?ttl_s key v
   let delete key = delete_on global_default key
   let list_prefix p = list_prefix_on global_default p
-  let append_log ~topic entry =
-    let op = Op_log (topic, entry) in
-    apply_op global_default (C.now_s ()) op;
-    global_default.wal <- op :: global_default.wal
-  let read_log ~topic =
-    Option.value ~default:[] (Hashtbl.find_opt global_default.logs topic)
+  let append_log ~topic entry = append_log_on global_default ~topic entry
+  let read_log ~topic = read_log_on global_default ~topic
 end
 
 (* Idempotent Schema Migration Runner over any STORAGE *)

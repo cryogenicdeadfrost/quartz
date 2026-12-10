@@ -255,7 +255,20 @@ let test_hmr_supervisor_and_core_fixes () =
 
   let mob_head = Dom.mobile_head_tags () in
   assert_true "mobile_head_tags includes viewport-fit=cover" (contains mob_head "viewport-fit=cover");
-  assert_true "Version.current is 4.4.2" (Version.current = "4.4.2");
+  assert_true "Version.current is 4.4.3" (Version.current = "4.4.3");
+
+  (* Persistent File_storage append_log / read_log across WAL reopen *)
+  let wal_file = Filename.concat (Filename.get_temp_dir_name ()) "quartz_v443_wal_log.wal" in
+  if Sys.file_exists wal_file then Unix.unlink wal_file;
+  let fs1 = Unix_adapters.File_storage.open_wal ~wal_path:wal_file in
+  let (module S1) = Unix_adapters.File_storage.as_storage fs1 in
+  S1.append_log ~topic:"audit" "boot";
+  S1.append_log ~topic:"audit" "deploy";
+  assert_true "File_storage read_log returns appended entries" (S1.read_log ~topic:"audit" = [ "boot"; "deploy" ]);
+  let fs2 = Unix_adapters.File_storage.open_wal ~wal_path:wal_file in
+  let (module S2) = Unix_adapters.File_storage.as_storage fs2 in
+  assert_true "File_storage replays log entries from disk" (S2.read_log ~topic:"audit" = [ "boot"; "deploy" ]);
+  if Sys.file_exists wal_file then Unix.unlink wal_file;
 
   (* Security: bind address resolution & static path traversal hardening *)
   assert_true "resolve_bind_addr loopback"

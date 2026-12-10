@@ -1,11 +1,11 @@
 # Quartz
 
-Quartz is a full-stack web framework for OCaml (`>= 4.13` and `5.x`). It lets you write reactive UI components, server-rendered HTML, parameterized SQL queries, WebSocket/SSE streams, and 3D WebGL2/WebGPU scenes in a single type-checked OCaml codebase without maintaining a separate JavaScript build pipeline.
+Quartz is a full-stack web framework for OCaml (`>= 4.14` and `5.x`). It lets you write reactive UI components, server-rendered HTML, parameterized SQL queries, WebSocket/SSE streams, and 3D WebGL2/WebGPU scenes in a single type-checked OCaml codebase without maintaining a separate JavaScript build pipeline.
 
 **Live Docs & Interactive Sandbox:** https://cryogenicdeadfrost.github.io/quartz-pages/
 
 ```bash
-opam pin add quartz git+https://github.com/cryogenicdeadfrost/quartz.git#v4.4.2 -y
+opam pin add quartz git+https://github.com/cryogenicdeadfrost/quartz.git#v4.4.3 -y
 ```
 
 ---

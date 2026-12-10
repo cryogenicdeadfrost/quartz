@@ -88,6 +88,20 @@ module File_storage = struct
         Sys.rename tmp t.wal_path;
         kept)
 
+  let append_log t ~topic entry =
+    Mutex.lock t.mu;
+    Fun.protect
+      ~finally:(fun () -> Mutex.unlock t.mu)
+      (fun () ->
+        Mem.append_log_on t.state ~topic entry;
+        append_line t.wal_path (Mem.encode_op (Mem.Op_log (topic, entry))))
+
+  let read_log t ~topic =
+    Mutex.lock t.mu;
+    Fun.protect
+      ~finally:(fun () -> Mutex.unlock t.mu)
+      (fun () -> Mem.read_log_on t.state ~topic)
+
   let as_storage (t : t) : (module Io.SYNC_STORAGE) =
     (module struct
       type 'a io = 'a
@@ -95,9 +109,8 @@ module File_storage = struct
       let set ?ttl_s k v = set t ?ttl_s k v
       let delete k = delete t k
       let list_prefix p = list_prefix t p
-      let append_log ~topic entry =
-        append_line t.wal_path (Mem.encode_op (Mem.Op_log (topic, entry)))
-      let read_log ~topic:_ = []
+      let append_log ~topic entry = append_log t ~topic entry
+      let read_log ~topic = read_log t ~topic
     end)
 end
 

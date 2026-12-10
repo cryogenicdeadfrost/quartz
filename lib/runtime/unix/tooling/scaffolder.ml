@@ -73,7 +73,7 @@ let common_dune_project project_name =
  (name %s)
  (synopsis "Built with Quartz Full-Stack OCaml Framework")
  (depends
-  (ocaml (>= 4.13.0))
+  (ocaml (>= 4.14.0))
   dune
   quartz))
 |} project_name project_name
