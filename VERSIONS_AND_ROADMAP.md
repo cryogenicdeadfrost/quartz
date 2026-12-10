@@ -1,6 +1,6 @@
 # Quartz -- Version Tracker & Subsystem Roadmap
 
-This file tracks shipped releases of **Quartz**, the reorganized module layout under `lib/`, and the pure-OCaml + ecosystem-bridge architecture across v1.0 through v4.3.0.
+This file tracks shipped releases of **Quartz**, the reorganized module layout under `lib/`, and the pure-OCaml + ecosystem-bridge architecture across `v1.0` through `v4.4.4.4`.
 
 ---
 
@@ -11,15 +11,15 @@ lib/
 |-- core/                          # `quartz.core`: 100% pure stdlib OCaml (zero Unix, zero Threads)
 |   |-- reactivity/                # signal.ml, resource.ml, debug_registry.ml (Chrome DevTools + Inspector)
 |   |-- ui/                        # dom.ml, style.ml, contrast.ml, headless.ml, components.ml, charts.ml, scene3d.ml, tui.ml, custom_renderer.ml
-|   |-- web/                       # http.ml, router.ml, form.ml, middleware.ml, cookie.ml, multipart.ml, websocket.ml, pubsub.ml, isr.ml, app.ml
-|   |-- data/                      # io.ml, json.ml, crypto_util.ml, i18n.ml, store.ml, sql.ml, jobs.ml
+|   |-- web/                       # http.ml, router.ml, form.ml, middleware.ml, auth.ml, cookie.ml, multipart.ml, websocket.ml, pubsub.ml, isr.ml, app.ml
+|   |-- data/                      # version.ml, io.ml, json.ml, crypto_util.ml, i18n.ml, store.ml, sql.ml, jobs.ml
 |   `-- bridge/                    # npm_plug.ml (Universal ESM/React/WebComponent client adapter)
 |-- runtime/                       # Target-specific execution engines
 |   |-- unix/                      # `quartz.unix`: Multi-threaded HTTP/1.1 + WS + SSE runtime
-|   |   |-- server/                # server.ml, unix_adapters.ml (Worker_pool, File_storage WAL, /__quartz/inspector)
+|   |   |-- server/                # server.ml, unix_adapters.ml, quartz_csprng_stubs.c (BCryptGenRandom / getrandom / arc4random_buf)
 |   |   |-- db/                    # db_driver.ml (Node_sqlite, Postgres, LibSQL/Turso Hrana HTTP, Redis RESP2, Embedded WAL)
 |   |   |-- bridge/                # npm_server_plug.ml (Node/Bun/Deno NDJSON stdio worker), import_dts.ml, import_html.ml
-|   |   `-- tooling/               # vite.ml (bundler + 6-stage check + HMR), deploy.ml, scaffolder.ml (6 project templates)
+|   |   `-- tooling/               # vite.ml (bundler + 6-stage check + Dev_supervisor), desktop.ml, deploy.ml, scaffolder.ml (6 project templates)
 |   |-- browser/                   # `quartz.browser`: Keyed DOM patcher, FLIP, WebGL2 & WebGPU WGSL shaders, focus trap, esm.sh loader
 |   |-- edge/                      # `quartz.edge`: WinterCG Fetch adapter (Cloudflare Workers, Vercel Edge, Deno, Bun)
 |   |-- mirage/                    # `quartz.mirage`: MirageOS 4 Unikernel adapter + config.ml / unikernel.ml generators
@@ -56,6 +56,11 @@ lib/
   * **Reactive UI & DOM Tools (`signal.ml`, `dom.ml`, `browser_runtime.ml`):** `Signal.on_cleanup`, `Signal.map`/`filter`/`reduce`/`group_by`, `use_persisted`, React-style `Context`, keyed `for_each`, `error_boundary`, `portal`, `lazy_load` (`IntersectionObserver`), `use_ref`/`attach_ref`, `query_selector`/`query_selector_all`, and custom DOM event bus.
   * **ES2025/2026 & Node Standard Utilities (`es_std.ml`, `env.ml`):** `Url` + `Search_params`, lazy `Iter` pipelines, `Set_ops`, `Regex_util.escape`, `Temporal` (`Duration`/`Instant`/`Plain_date`), `Emitter`, cross-platform `Path`, and `.env` config loader (`Env`) with `PUBLIC_`/`VITE_` separation.
   * **Express/Vite Networking & Bundling (`router.ml`, `middleware.ml`, `fetch.ml`, `server.ml`, `vite.ml`):** Native `Router.set_base_path` + `with_path` restoration, `Api_router` sub-routers (`GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`OPTIONS`, `:param` matching, scoped middleware), `Middleware.error_handler`, `/healthz` + `/readyz` probes, `SIGTERM`/`SIGINT` graceful shutdown, outbound `Fetch`, dev `~proxy`, `Cache-Control: immutable` on `/assets/`, pure-OCaml CSS/JS minifier, and content-hashed `Vite.Asset_manifest`.
+* **`v4.4.0` - `v4.4.4.4` (OS CSPRNG, Verified `3.36 MB` `FROM scratch`, Desktop/Mobile, Hardened Security & Opam Polish):**
+  * **Native OS CSPRNG (`quartz_csprng_stubs.c`):** Zero-dependency C stub calling `BCryptGenRandom` on Windows, `arc4random_buf` on macOS/BSD, and `SYS_getrandom` (with `/dev/urandom` fallback) on Linux; guaranteed registered on `open Quartz`.
+  * **Pure-OCaml Auth (`auth.ml{,i}`):** PBKDF2-HMAC-SHA256 (100k default rounds), HS256 JWT (`exp`/`nbf`/`iss`/`aud`), OAuth2 PKCE (`S256`), `set_auth_cookie`/`clear_auth_cookie`, and `Auth.require_jwt`.
+  * **Desktop, Mobile & Real MirageOS TCP Loop (`desktop.ml{,i}`, `deploy.ml`, `mirage_adapter.ml`):** OS install-path browser discovery, strict `127.0.0.1` loopback binding, `quartz desktop --bundle` embedded single-`.exe` asset packer, Windows WebView2 (`.csproj`/`.cs`, verified via `dotnet build`), macOS `WKWebView` Swift (ephemeral port), offline mobile PWA + Capacitor 6, and a real MirageOS 4 `Stack.TCP.listen` accept loop + crunched `Mirage_kv.RO` preload.
+  * **Production Hardening & Verified CI (`server.ml`, `vite.ml`, `store.ml`, `signal.ml`, `scaffolder.ml`):** Process-supervising `quartz dev --watch` (`Dev_supervisor`), `~host` / `~secure_cookies` / `~max_request_bytes` + URL/backslash traversal defense, persistent WAL `append_log`/`read_log`, OCaml `5.3`/`5.4` compatibility (`Signal.run_effect`), Node-optional adapter tests, tested `ocaml >= 4.14.0` + `dune >= 3.0` bounds, and 6-job CI proving `@install`, `@doc`, all 9 scaffold templates, and a live `3.36 MB` `FROM scratch` container.
 
 ---
 

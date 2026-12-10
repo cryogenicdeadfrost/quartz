@@ -5,7 +5,7 @@ Quartz is a full-stack web framework for OCaml (`>= 4.14` and `5.x`). It lets yo
 **Live Docs & Interactive Sandbox:** https://cryogenicdeadfrost.github.io/quartz-pages/
 
 ```bash
-opam pin add quartz git+https://github.com/cryogenicdeadfrost/quartz.git#v4.4.4 -y
+opam pin add quartz git+https://github.com/cryogenicdeadfrost/quartz.git#v4.4.4.4 -y
 ```
 
 ---
@@ -17,7 +17,7 @@ Most web projects in OCaml stall for one of three reasons:
 1. You have to stitch together a dozen separate libraries for routing, HTML templating, forms, sessions, WebSockets, and CSS, or
 2. You hit a wall when you need a third-party JavaScript widget (Stripe, Chart.js, Monaco) or a standard SQLite/Postgres database and end up writing brittle boilerplate bindings.
 3. Cause I had waaaaay too much free time and I kinda like OCaml (screw you)
-4. Now with the new version (v4.4.0) you can literally make Windows Applications!!! (kinda)
+4. Now with `v4.4.4.4` you can literally make Windows Desktop apps, static `3.36 MB` containers, and full websites in one binary!!! (kinda — okay, actually for real now)
 
 Quartz takes a practical approach:
 - **Pure Core (`quartz.core`):** The reactive signal graph, HTML/CSS compiler, router, form validator, WCAG/APCA contrast math, cryptographic primitives (SHA-256, HMAC, PBKDF2), and SQL query/schema builder have **zero `Unix` or C dependencies**. They compile anywhere—native Linux/macOS/Windows servers, MirageOS unikernels, or serverless edge workers.
@@ -147,7 +147,7 @@ let () =
   run_browser ~port:8080 ~title:"Control Plane" ~routes (fun () -> Router.router routes)
 ```
 
-### ES2025/2026 Reactive & Async Primitives + Express-Style APIs (`v4.3.0`)
+### Reactive, Async & Express-Style Primitives
 
 Quartz ships the everyday JavaScript/React/Solid/Express ergonomics natively in OCaml so you don't miss them when moving off Node:
 
@@ -215,17 +215,17 @@ let () =
    ```ocaml
    let digest =
      Npm_server_plug.eval_js
-       ~code:"(args, require) => require('crypto').createHash('sha256').update(args).digest('hex')"
-       ~args:(Json.string "payload")
+       ~expr_fn:"(args, req) => req('crypto').createHash('sha256').update(String(args)).digest('hex')"
+       ~args_json:(Json.to_string (Json.string "payload"))
    ```
 3. **Auto-Generating Typed OCaml Wrappers from TypeScript `.d.ts`:**
    ```bash
    opam exec -- dune exec quartz -- gen-plug stripe stripe.d.ts > stripe_plug.ml
    ```
 
-### Desktop Apps, Mobile PWAs, Pure-OCaml Auth & Static `FROM scratch` Containers (`v4.4.1`)
+### Desktop Apps, Mobile PWAs, Pure-OCaml Auth & Static `FROM scratch` Containers (`v4.4.4.4`)
 
-Nowww!!! One OCaml codebase now ships across browsers, desktop windows, phones, and static micro-containers with zero Electron or Node runtime overhead:
+Nowww!!! One OCaml codebase ships across browsers, desktop windows, phones, MirageOS unikernels, and `3.36 MB` `FROM scratch` containers — zero Electron, zero mandatory Node runtime, verified across OCaml `4.14` through `5.4`:
 
 - **Native OS CSPRNG (`quartz.unix`):** Zero-dependency C bridge calling `BCryptGenRandom` on Windows, `arc4random_buf` on macOS/BSD, and `getrandom(2)` on Linux — backing every session ID, JWT secret, CSRF token, and PKCE verifier.
 - **Native Desktop Launcher & Single-`.exe` Bundler (`Quartz.Desktop` / `quartz desktop --bundle`):** Locates Edge/Chrome/Brave by OS install paths (not assuming `PATH`), binds an ephemeral `127.0.0.1` port guarded by a per-launch CSPRNG token, polls TCP readiness, and launches an isolated `--user-data-dir` window that exits the server on close. Pack `public/` into an embedded OCaml module via `quartz desktop --bundle` for true single-`.exe` apps.

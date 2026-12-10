@@ -1,4 +1,4 @@
-(* test/test_v44.ml — Verification suite for Quartz v4.4.1:
+(* test/test_v44.ml — Verification suite for Quartz v4.4.x (current: v4.4.4.4):
    - Real OS CSPRNG C stub (BCryptGenRandom / getrandom / arc4random_buf)
    - Hardened Auth (PBKDF2, HS256 JWT exp/nbf/iss/aud, OAuth2 PKCE, cookies, require_jwt)
    - Native Desktop (OS install-path browser discovery, loopback guard, --bundle asset packer)
@@ -255,7 +255,7 @@ let test_hmr_supervisor_and_core_fixes () =
 
   let mob_head = Dom.mobile_head_tags () in
   assert_true "mobile_head_tags includes viewport-fit=cover" (contains mob_head "viewport-fit=cover");
-  assert_true "Version.current is 4.4.4" (Version.current = "4.4.4");
+  assert_true "Version.current is 4.4.4.4" (Version.current = "4.4.4.4");
 
   (* Persistent File_storage append_log / read_log across WAL reopen *)
   let wal_file = Filename.concat (Filename.get_temp_dir_name ()) "quartz_v443_wal_log.wal" in
