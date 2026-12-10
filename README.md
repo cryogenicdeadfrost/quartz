@@ -5,7 +5,7 @@ Quartz is a full-stack web framework for OCaml (`>= 4.14` and `5.x`). It lets yo
 **Live Docs & Interactive Sandbox:** https://cryogenicdeadfrost.github.io/quartz-pages/
 
 ```bash
-opam pin add quartz git+https://github.com/cryogenicdeadfrost/quartz.git#v4.4.3 -y
+opam pin add quartz git+https://github.com/cryogenicdeadfrost/quartz.git#v4.4.4 -y
 ```
 
 ---

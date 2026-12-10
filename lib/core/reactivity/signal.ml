@@ -110,7 +110,7 @@ let watch (fn : unit -> unit) : effect_handle =
   obs.run ();
   obs
 
-let effect (fn : unit -> unit) : unit =
+let run_effect (fn : unit -> unit) : unit =
   ignore (watch fn)
 
 let dispose_effect (obs : effect_handle) =

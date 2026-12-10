@@ -255,7 +255,7 @@ let test_hmr_supervisor_and_core_fixes () =
 
   let mob_head = Dom.mobile_head_tags () in
   assert_true "mobile_head_tags includes viewport-fit=cover" (contains mob_head "viewport-fit=cover");
-  assert_true "Version.current is 4.4.3" (Version.current = "4.4.3");
+  assert_true "Version.current is 4.4.4" (Version.current = "4.4.4");
 
   (* Persistent File_storage append_log / read_log across WAL reopen *)
   let wal_file = Filename.concat (Filename.get_temp_dir_name ()) "quartz_v443_wal_log.wal" in
