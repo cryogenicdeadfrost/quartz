@@ -268,49 +268,65 @@ let test_router_base_path_and_api_router () =
   let r_err = handler (mk_req "GET" "/api/v1/users/boom" "") in
   check "Middleware.error_handler catches exception" (r_err.status = "500 Internal Server Error")
 
+let can_bind_loopback () =
+  try
+    let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+    Fun.protect
+      ~finally:(fun () -> try Unix.close sock with _ -> ())
+      (fun () ->
+        Unix.setsockopt sock Unix.SO_REUSEADDR true;
+        Unix.bind sock (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+        Unix.listen sock 1;
+        true)
+  with Unix.Unix_error ((Unix.EPERM | Unix.EACCES), _, _) -> false
+
 let test_live_server_fetch_and_proxy () =
-  (* Spin up two short-lived loopback servers in background threads:
-     backend on 19431, frontend with ~proxy:[("/upstream", "http://127.0.0.1:19431")] on 19432 *)
-  Server.clear_api_router ();
-  Server.set_readiness_check (fun () -> Ok ());
-  api_put "/api/items/:id" (fun params req ->
-    let id = Option.value ~default:"" (List.assoc_opt "id" params) in
-    Middleware.created (Json.obj [ ("id", Json.string id); ("payload", Json.string req.body) ])
-    |> Middleware.with_cookie ~name:"q_sid" ~value:"abc123");
-  api_route ~meth:"GET" "/upstream/ping" (fun _ _ ->
-    Middleware.json_res (Json.obj [ ("pong", Json.bool true) ]));
+  if not (can_bind_loopback ()) then
+    Printf.printf "  [SKIP] Live loopback server/proxy test (socket bind blocked by OS sandbox)\n%!"
+  else (
+    (* Spin up two short-lived loopback servers in background threads:
+       backend on 19431, frontend with ~proxy:[("/upstream", "http://127.0.0.1:19431")] on 19432 *)
+    Server.clear_api_router ();
+    Server.set_readiness_check (fun () -> Ok ());
+    api_put "/api/items/:id" (fun params req ->
+      let id = Option.value ~default:"" (List.assoc_opt "id" params) in
+      Middleware.created (Json.obj [ ("id", Json.string id); ("payload", Json.string req.body) ])
+      |> Middleware.with_cookie ~name:"q_sid" ~value:"abc123");
+    api_route ~meth:"GET" "/upstream/ping" (fun _ _ ->
+      Middleware.json_res (Json.obj [ ("pong", Json.bool true) ]));
 
-  let t_back =
-    Thread.create
-      (fun () ->
-        run_browser ~port:19431 ~workers:2 ~max_requests:1 (fun () -> div [ text "back" ]))
-      ()
-  in
-  let t_front =
-    Thread.create
-      (fun () ->
-        run_browser ~port:19432 ~workers:2 ~max_requests:4
-          ~proxy:[ ("/upstream", "http://127.0.0.1:19431") ]
-          (fun () -> div [ text "front" ]))
-      ()
-  in
-  Unix.sleepf 0.15;
+    let t_back =
+      Thread.create
+        (fun () ->
+          run_browser ~host:"127.0.0.1" ~port:19431 ~workers:2 ~max_requests:1 (fun () -> div [ text "back" ]))
+        ()
+    in
+    let t_front =
+      Thread.create
+        (fun () ->
+          run_browser ~host:"127.0.0.1" ~port:19432 ~workers:2 ~max_requests:4
+            ~proxy:[ ("/upstream", "http://127.0.0.1:19431") ]
+            (fun () -> div [ text "front" ]))
+        ()
+    in
+    Unix.sleepf 0.15;
 
-  let h_res = Result.get_ok (Fetch.get "http://127.0.0.1:19432/healthz") in
-  check "Live /healthz returns 200" (h_res.status = 200 && h_res.ok);
+    let h_res = Result.get_ok (Fetch.get "http://127.0.0.1:19432/healthz") in
+    check "Live /healthz returns 200" (h_res.status = 200 && h_res.ok);
 
-  let r_res = Result.get_ok (Fetch.get "http://127.0.0.1:19432/readyz") in
-  check "Live /readyz returns 200" (r_res.status = 200 && r_res.ok);
+    let r_res = Result.get_ok (Fetch.get "http://127.0.0.1:19432/readyz") in
+    check "Live /readyz returns 200" (r_res.status = 200 && r_res.ok);
 
-  let put_res = Result.get_ok (Fetch.request ~meth:"PUT" ~body:"hello" "http://127.0.0.1:19432/api/items/99") in
-  check "Live PUT /api/items/:id returns 201 + cookie"
-    (put_res.status = 201 && List.mem_assoc "set-cookie" put_res.headers);
+    let put_res = Result.get_ok (Fetch.request ~meth:"PUT" ~body:"hello" "http://127.0.0.1:19432/api/items/99") in
+    check "Live PUT /api/items/:id returns 201 + cookie"
+      (put_res.status = 201 && List.mem_assoc "set-cookie" put_res.headers);
 
-  let px_res = Result.get_ok (Fetch.get "http://127.0.0.1:19432/upstream/ping") in
-  check "Live dev proxy forwards /upstream/ping" (px_res.status = 200 && px_res.body = {|{"pong":true}|});
+    let px_res = Result.get_ok (Fetch.get "http://127.0.0.1:19432/upstream/ping") in
+    check "Live dev proxy forwards /upstream/ping" (px_res.status = 200 && px_res.body = {|{"pong":true}|});
 
-  Thread.join t_front;
-  Thread.join t_back;
+    Thread.join t_front;
+    Thread.join t_back
+  );
 
   (* Aborted fetch fails immediately without touching network *)
   let ac = Abort.create_controller () in
