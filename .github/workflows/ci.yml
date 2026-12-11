@@ -36,6 +36,12 @@ jobs:
           opam exec -- dune build -p quartz @doc
       - name: Run full test suite
         run: opam exec -- dune runtest --force
+      - name: Verify optional depopts adapters compile and pass tests
+        if: matrix.os == 'ubuntu-latest' && matrix.ocaml-compiler == '5.2.x'
+        run: |
+          opam install -y lwt logs yojson uutf uucp re
+          opam exec -- dune build -p quartz @install @doc
+          opam exec -- dune runtest --force
       - name: Verify all 9 scaffold templates compile cleanly
         if: matrix.os == 'ubuntu-latest' && matrix.ocaml-compiler == '5.2.x'
         shell: bash
